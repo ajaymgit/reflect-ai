@@ -63,7 +63,7 @@ function downsample(samples, bars) {
 const LIVE_BARS = 32;
 const PREVIEW_BARS = 40;
 
-export default function VoiceRecorder({ onSend }) {
+export default function VoiceRecorder({ onSend, onPhaseChange }) {
   const [phase, setPhase] = useState("idle"); // idle | recording | preview | uploading
   const [seconds, setSeconds] = useState(0);
   const [previewUrl, setPreviewUrl] = useState(null);
@@ -79,6 +79,10 @@ export default function VoiceRecorder({ onSend }) {
   const timerRef = useRef(null);
   const audioElRef = useRef(null);
   const blobRef = useRef(null);
+
+  useEffect(() => {
+    onPhaseChange?.(phase);
+  }, [phase, onPhaseChange]);
 
   // Real amplitude analysis of the live mic stream (see useMicLevel) so the
   // waveform genuinely reacts to how loud you're talking, not a scripted/

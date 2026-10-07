@@ -108,6 +108,7 @@ export default function ChatPage() {
   const [useMemory, setUseMemory] = useState(true);
   const [statusText, setStatusText] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [voiceRecordingPhase, setVoiceRecordingPhase] = useState("idle");
   // Full hands-free voice conversation mode (see VoiceChatOverlay.jsx) --
   // separate from the WhatsApp-style voice NOTE feature (VoiceRecorder):
   // that records and sends one message; this is a continuous spoken
@@ -771,15 +772,15 @@ export default function ChatPage() {
                   sitting next to a form someone could still type into --
                   matches WhatsApp's own behavior of the input being fully
                   replaced while recording. */}
-              {message.trim() || loading ? (
+              {voiceRecordingPhase !== "idle" ? (
+                <div className="flex gap-2 items-end justify-end w-full">
+                  <VoiceRecorder onSend={sendVoiceNote} onPhaseChange={setVoiceRecordingPhase} />
+                </div>
+              ) : (
                 <form onSubmit={sendMessage} className="flex gap-2 items-end">
                   <div className="relative flex-1">
                     <textarea
                       rows={2}
-                      // .ui-input -- same composer treatment JournalPage's
-                      // textarea uses, instead of a one-off hardcoded
-                      // bg-[#1f2a22]/border-ink/10 combo that looked like a
-                      // different, unstyled input next to the rest of the app.
                       className={`ui-input w-full resize-none min-h-11 ${
                         speech.supported ? "pr-11" : ""
                       } ${writingMode === "typewriter" ? "text-lg leading-8" : ""}`}
@@ -790,18 +791,18 @@ export default function ChatPage() {
                     />
                     <MicButton speech={speech} className="absolute top-2 right-2" />
                   </div>
-                  <motion.button
-                    whileTap={reducedMotion || loading || !message.trim() ? undefined : { scale: 0.94 }}
-                    className="px-5 min-h-11 ui-button-primary"
-                    disabled={loading || !message.trim()}
-                  >
-                    Send
-                  </motion.button>
+                  <VoiceRecorder onSend={sendVoiceNote} onPhaseChange={setVoiceRecordingPhase} />
+                  {Boolean(message.trim() || loading) && (
+                    <motion.button
+                      type="submit"
+                      whileTap={reducedMotion || loading || !message.trim() ? undefined : { scale: 0.94 }}
+                      className="px-5 min-h-11 ui-button-primary shrink-0"
+                      disabled={loading || !message.trim()}
+                    >
+                      Send
+                    </motion.button>
+                  )}
                 </form>
-              ) : (
-                <div className="flex gap-2 items-end justify-end w-full">
-                  <VoiceRecorder onSend={sendVoiceNote} />
-                </div>
               )}
               {/* Live "ghost" caption of what's currently being heard -- the
                   textarea here is only 2 rows, too short to overlay interim
