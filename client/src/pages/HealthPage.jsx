@@ -425,8 +425,8 @@ export default function HealthPage() {
             <p className="ui-kicker">Real correlation</p>
             <h3 className="font-medium mt-1">Which health metric relates to your mood most?</h3>
               <p className="text-xs text-ink/60 mt-1">
-                A real Pearson correlation computed from your own paired health + journal days -- not an AI guess. Longer
-                bar means a stronger relationship.
+                A real correlation computed from your paired health and journal days -- not an AI guess. Longer
+                bar indicates a stronger relationship.
               </p>
               <CorrelationBars top={topCorrelations} />
             </div>
@@ -437,8 +437,7 @@ export default function HealthPage() {
                 <h3 className="font-medium mt-1">Every day, plotted</h3>
                 <p className="text-xs text-ink/60 mt-1">
                   Each dot is one real day: how much of that metric you had, against your mood. A tight diagonal line
-                  of dots is a strong relationship; a scattered cloud is a weak one -- the r value above is just a
-                  single number summarizing what these dots show directly.
+                  of dots indicates a strong connection; a scattered cloud indicates a weaker one.
                 </p>
                 <div className="grid sm:grid-cols-2 gap-4 mt-4">
                   {topCorrelations.map((c) => (
@@ -542,7 +541,7 @@ function LogHealthDataForm({ onSaved }) {
       {status && (
         <p
           role={status === "Saved" ? "status" : "alert"}
-          className={`sm:col-span-4 text-xs ${status === "Saved" ? "text-ember-soft" : "text-red-300"}`}
+          className={`sm:col-span-4 text-xs ${status === "Saved" ? "text-success" : "text-danger"}`}
         >
           {status}
         </p>
@@ -699,6 +698,15 @@ function MetricHero({ kicker, value, tier, compareText, raw, scale }) {
 // coefficient for one (metric, lag) pair, computed from this user's own
 // data. Takes the already-reduced `top` (one per metric) list so it stays in
 // sync with the scatter grid below it.
+function correlationStrengthLabel(r) {
+  const abs = Math.abs(r);
+  const dir = r >= 0 ? "positive" : "inverse";
+  if (abs >= 0.55) return `Strong ${dir}`;
+  if (abs >= 0.3) return `Moderate ${dir}`;
+  if (abs >= 0.1) return `Subtle ${dir}`;
+  return "Little link";
+}
+
 function CorrelationBars({ top }) {
   if (!top.length) {
     return (
@@ -725,7 +733,9 @@ function CorrelationBars({ top }) {
                   the app's palette. Swapped for the same sage/rust pair
                   MOOD_HEX already uses for calm/angry, so "good vs bad
                   correlation" reads in the app's own color language. */}
-              <span style={{ color: positive ? MOOD_HEX.calm : MOOD_HEX.angry }}>r = {c.r.toFixed(2)}</span>
+              <span style={{ color: positive ? MOOD_HEX.calm : MOOD_HEX.angry }}>
+                {correlationStrengthLabel(c.r)} ({c.r >= 0 ? "+" : ""}{c.r.toFixed(2)})
+              </span>
             </div>
             <div className="ui-bar-track mt-1 h-2 rounded-full bg-ink/10 overflow-hidden">
               <div
@@ -740,8 +750,7 @@ function CorrelationBars({ top }) {
         );
       })}
       <p className="text-[11px] text-ink/55 mt-1">
-        n = paired days used for each metric. "Xd later" means that metric on one day is compared against mood X
-        days after.
+        Calculated from days where both health metrics and mood reflections were logged. "Xd later" reflects how that metric connects with your mood X days after.
       </p>
     </div>
   );
@@ -760,7 +769,9 @@ function CorrelationScatter({ label, points, r, color }) {
     <div className="rounded-xl border border-ink/10 p-3">
       <div className="flex items-center justify-between">
         <p className="text-sm text-ink/80">{label}</p>
-        <span className="text-xs" style={{ color: positive ? MOOD_HEX.calm : MOOD_HEX.angry }}>r = {r.toFixed(2)}</span>
+        <span className="text-xs font-medium" style={{ color: positive ? MOOD_HEX.calm : MOOD_HEX.angry }}>
+          {correlationStrengthLabel(r)} ({r >= 0 ? "+" : ""}{r.toFixed(2)})
+        </span>
       </div>
       <div className="h-40 mt-2">
         <ResponsiveContainer width="100%" height="100%">

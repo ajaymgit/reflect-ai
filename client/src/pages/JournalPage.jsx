@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { motion } from "framer-motion";
 import { BookOpen, Lightbulb, Mail, Share2, Shuffle, Sparkles } from "lucide-react";
 import { apiFetch, describeError } from "../api";
+import ConfirmDialog from "../components/ConfirmDialog";
 import EntryModal, { EntryModalById } from "../components/EntryModal";
 import FirstTimeTip from "../components/FirstTimeTip";
 import MicButton from "../components/MicButton";
@@ -10,6 +11,7 @@ import JournalHistoryView from "./JournalHistoryPage";
 import { suggestMoodFromText } from "../utils/moodSuggestion";
 import usePrefersReducedMotion from "../hooks/usePrefersReducedMotion";
 import useSpeechToText from "../hooks/useSpeechToText";
+import MediaAttachments from "../components/MediaAttachments";
 
 // Same stagger/entrance pattern Dashboard, Retrospect, Health, and Year in
 // Review all use -- Journal (the single most-visited page in the app, and
@@ -356,11 +358,7 @@ export default function JournalPage() {
   // tied to your most recurring theme); this is a real choice made once, at
   // write time, per entry.
   const [isKeepsake, setIsKeepsake] = useState(false);
-  // Time capsule -- off by default. When on, `capsuleDate` (yyyy-mm-dd) is
-  // sent as this entry's revealAt; the entry then stays hidden from every
-  // normal listing (Recent Entries, History, search, On This Day, theme
-  // cloud, mood calendar) until that date, backed by the revealAt guards in
-  // journal/routes.js and dashboard/routes.js.
+  const [media, setMedia] = useState([]);
   const [isCapsule, setIsCapsule] = useState(false);
   // Set right after a successful capsule save (see save() below), cleared
   // on the next save attempt -- backs the "Share" button that appears next
@@ -377,6 +375,8 @@ export default function JournalPage() {
   const [supportTab, setSupportTab] = useState("health");
   const [draftRestoredAt, setDraftRestoredAt] = useState(null);
   const [onThisDay, setOnThisDay] = useState([]);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  const [pendingTemplate, setPendingTemplate] = useState(null);
   const [randomMemory, setRandomMemory] = useState(null);
   const [openMemory, setOpenMemory] = useState(null);
   const [themeCloud, setThemeCloud] = useState([]);
@@ -460,14 +460,7 @@ export default function JournalPage() {
         setMood(draft.mood || "reflective");
         setTags(draft.tags || "");
         setIsKeepsake(draft.isKeepsake === true);
-        // isCapsule/capsuleDate used to be left out of the saved draft
-        // entirely -- confirmed live: composing a Time Capsule entry, then
-        // losing the tab before hitting Save, silently restored as a normal
-        // (immediately-visible) entry with the capsule toggle back off. For
-        // a feature whose entire premise is "sealed until reveal, even from
-        // me," recovering a draft that quietly drops that intent is worse
-        // than not autosaving at all -- someone could hit Save on the
-        // restored draft believing it was still sealed.
+        if (draft.media && Array.isArray(draft.media)) setMedia(draft.media);
         setIsCapsule(draft.isCapsule === true);
         setCapsuleDate(draft.capsuleDate || "");
         setDraftRestoredAt(draft.savedAt || null);
@@ -488,13 +481,13 @@ export default function JournalPage() {
   useEffect(() => {
     if (!hydratedFromDraft.current) return;
     if (draftSaveTimer.current) clearTimeout(draftSaveTimer.current);
-    if (!content.trim()) return;
+    if (!content.trim() && !media.length) return;
     draftSaveTimer.current = setTimeout(() => {
       const savedAt = new Date().toISOString();
       try {
         localStorage.setItem(
           DRAFT_KEY,
-          JSON.stringify({ title, content, mood, tags, isKeepsake, isCapsule, capsuleDate, savedAt }),
+          JSON.stringify({ title, content, mood, tags, isKeepsake, isCapsule, capsuleDate, media, savedAt }),
         );
         setDraftRestoredAt(savedAt);
       } catch {
@@ -503,22 +496,24 @@ export default function JournalPage() {
       }
     }, 600);
     return () => clearTimeout(draftSaveTimer.current);
-  }, [title, content, mood, tags, isKeepsake, isCapsule, capsuleDate]);
+  }, [title, content, mood, tags, isKeepsake, isCapsule, capsuleDate, media]);
 
   function discardDraft() {
-    if (!window.confirm("Discard this draft? This can't be undone.")) return;
+    setConfirmDiscardOpen(true);
+  }
+
+  function executeDiscardDraft() {
     localStorage.removeItem(DRAFT_KEY);
     setTitle("");
     setContent("");
     setTags("");
     setIsKeepsake(false);
+    setMedia([]);
     setMood("reflective");
-    // isCapsule/capsuleDate weren't being reset here either -- discarding a
-    // draft should clear everything about it, not leave a stray "Sealed as
-    // a Time Capsule" toggle on next to an now-empty composer.
     setIsCapsule(false);
     setCapsuleDate("");
     setDraftRestoredAt(null);
+    setConfirmDiscardOpen(false);
   }
 
   // Rebuilds theme extraction for every existing entry against the current
@@ -562,10 +557,18 @@ export default function JournalPage() {
   }
 
   function applyTemplate(t) {
-    if (content.trim() && !window.confirm("Replace your current draft with this template?")) return;
+    if (content.trim()) {
+      setPendingTemplate(t);
+      return;
+    }
+    executeApplyTemplate(t);
+  }
+
+  function executeApplyTemplate(t) {
     setContent(t.starter);
     setMood(t.mood);
     if (!title.trim()) setTitle(t.label);
+    setPendingTemplate(null);
   }
 
   async function save() {
@@ -595,6 +598,7 @@ export default function JournalPage() {
           mood,
           title: title.trim() || undefined,
           tags: parsedTags.length ? parsedTags : undefined,
+          media: media.length ? media : undefined,
           isKeepsake,
           revealAt,
         }),
@@ -607,6 +611,7 @@ export default function JournalPage() {
       setTitle("");
       setContent("");
       setTags("");
+      setMedia([]);
       setIsKeepsake(false);
       setIsCapsule(false);
       setCapsuleDate("");
@@ -764,6 +769,7 @@ export default function JournalPage() {
             )}
           </div>
           {speech.error && <p className="text-xs text-ember">{speech.error}</p>}
+          <MediaAttachments media={media} onChange={setMedia} isEditable={true} />
           <FirstTimeTip id="composer-keepsake-capsule">
             Turn on <strong>Keepsake</strong> to flag an entry as one worth revisiting later, or seal it as a{" "}
             <strong>letter to your future self</strong> -- both are optional, and independent of each other.
@@ -1263,6 +1269,23 @@ export default function JournalPage() {
       )}
       </>
       )}
+      <ConfirmDialog
+        open={confirmDiscardOpen}
+        title="Discard this draft?"
+        message="This clears your unsaved title, text, tags, and attachments. This can't be undone."
+        confirmLabel="Discard draft"
+        danger
+        onConfirm={executeDiscardDraft}
+        onCancel={() => setConfirmDiscardOpen(false)}
+      />
+      <ConfirmDialog
+        open={Boolean(pendingTemplate)}
+        title="Replace current draft?"
+        message={pendingTemplate ? `Replace your current draft with the "${pendingTemplate.label}" template?` : ""}
+        confirmLabel="Replace draft"
+        onConfirm={() => pendingTemplate && executeApplyTemplate(pendingTemplate)}
+        onCancel={() => setPendingTemplate(null)}
+      />
     </main>
   );
 }
@@ -1339,7 +1362,7 @@ function MemorySearch({ presetQuery }) {
         </button>
       </form>
 
-      {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
+      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
       {mode === "unavailable" && (
         <p className="text-xs text-ink/50">
           Semantic search isn't set up for your entries yet -- run the embedding backfill on the server

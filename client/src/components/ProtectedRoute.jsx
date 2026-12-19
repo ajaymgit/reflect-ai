@@ -2,6 +2,7 @@ import { Navigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import useAppLock from "../hooks/useAppLock";
 import AppLockScreen from "./AppLockScreen";
+import RouteFallback from "./RouteFallback";
 
 export default function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
@@ -11,11 +12,7 @@ export default function ProtectedRoute({ children }) {
   const appLock = useAppLock(user?.id);
 
   if (loading) {
-    return (
-      <div className="min-h-screen page-gradient flex items-center justify-center text-ink/70 text-sm">
-        Loading your space...
-      </div>
-    );
+    return <RouteFallback variant="screen" />;
   }
   // Previously went straight to /login -- meant the bare "/" domain root
   // (and any deep link like /journal/new) dropped a logged-out visitor

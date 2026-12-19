@@ -1,14 +1,17 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Feather, Phone, PenSquare, RotateCcw, Sparkles, SlidersHorizontal } from "lucide-react";
+import { ArrowUpRight, ChevronDown, Feather, Phone, PenSquare, RotateCcw, Sparkles, SlidersHorizontal, Sprout, X } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { apiFetch, describeError } from "../api";
 import { useAuth } from "../context/AuthContext";
+import ConfirmDialog from "../components/ConfirmDialog";
+import { EntryModalById } from "../components/EntryModal";
 import FirstTimeTip from "../components/FirstTimeTip";
 import MicButton from "../components/MicButton";
 import VoiceChatOverlay from "../components/VoiceChatOverlay";
 import VoiceNotePlayer from "../components/VoiceNotePlayer";
 import VoiceRecorder from "../components/VoiceRecorder";
+import useDialogA11y from "../hooks/useDialogA11y";
 import usePrefersReducedMotion from "../hooks/usePrefersReducedMotion";
 import useSpeechToText from "../hooks/useSpeechToText";
 import { suggestMoodFromText } from "../utils/moodSuggestion";
@@ -95,14 +98,24 @@ export default function ChatPage() {
   const [savingQuickEntry, setSavingQuickEntry] = useState(false);
   const [mood, setMood] = useState("calm");
   const [isKeepsake, setIsKeepsake] = useState(false);
-  const [themeMode] = useState("midnight");
   const [writingMode] = useState("focus");
   const [ambientOn] = useState(true);
   const [recentEntries, setRecentEntries] = useState([]);
   const [selectedEntryId, setSelectedEntryId] = useState(null);
+  const [activeEvidenceEntryId, setActiveEvidenceEntryId] = useState(null);
+  const [confirmNewChatOpen, setConfirmNewChatOpen] = useState(false);
   const [smartPrompt, setSmartPrompt] = useState("");
   const [meta, setMeta] = useState({ readiness: { score: 0, label: "Low" }, confidence: 0 });
-  const [chatMode, setChatMode] = useState("quick");
+  const [chatMode, setChatMode] = useState("conversational");
+  const [learnedContext, setLearnedContext] = useState({
+    activeTopics: [],
+    topics: [],
+    keyObservations: [],
+    lastActiveMood: null,
+    topicsCount: 0,
+    turnsCount: 0,
+  });
+  const [showLearnedModal, setShowLearnedModal] = useState(false);
   const [persona, setPersona] = useState("gentle");
   const [responseStyle, setResponseStyle] = useState(50);
   const [useMemory, setUseMemory] = useState(true);
@@ -129,6 +142,12 @@ export default function ChatPage() {
 
   const listRef = useRef(null);
   const endRef = useRef(null);
+
+  useEffect(() => {
+    if (location.state?.prefill) {
+      setMessage(location.state.prefill);
+    }
+  }, [location.state?.prefill]);
 
   // Restore an unsaved quick-journal draft, same reasoning as JournalPage's
   // composer: a refresh or accidental navigation away from Chat previously
@@ -176,7 +195,14 @@ export default function ChatPage() {
     // history could appear to have silently vanished. Now distinguishable:
     // see the turns.length === 0 block below.
     apiFetch("/api/chat/session")
-      .then((data) => setTurns(data.turns || []))
+      .then((data) => {
+        setTurns(data.turns || []);
+        if (data.learnedContext) {
+          setLearnedContext((prev) => ({ ...prev, ...data.learnedContext }));
+        } else if (data.flags) {
+          setLearnedContext((prev) => ({ ...prev, activeTopics: data.flags, topicsCount: data.flags.length }));
+        }
+      })
       .catch(() => setSessionLoadError(true))
       .finally(() => setSessionLoading(false));
     apiFetch("/api/journal/recent")
@@ -235,13 +261,22 @@ export default function ChatPage() {
   // Clears both the visible thread and the server-side memory context (see
   // DELETE /api/chat/session) -- previously there was no way to start over
   // without the old thread reappearing on next load.
-  async function newChat() {
-    if (turns.length > 0 && !window.confirm("Start a new chat? This clears the current conversation.")) return;
+  function newChat() {
+    if (resettingChat) return;
+    if (turns.length > 0) {
+      setConfirmNewChatOpen(true);
+      return;
+    }
+    executeNewChat();
+  }
+
+  async function executeNewChat() {
     setResettingChat(true);
     try {
       await apiFetch("/api/chat/session", { method: "DELETE" });
       setTurns([]);
       setMeta({ readiness: { score: 0, label: "Low" }, confidence: 0 });
+      setConfirmNewChatOpen(false);
     } catch {
       // best-effort -- if the request fails the old thread just stays
     } finally {
@@ -314,6 +349,14 @@ export default function ChatPage() {
       };
       setTurns((prev) => [...prev, next]);
       setMeta({ readiness: data.readiness, confidence: data.payload.confidence });
+      if (data.learnedContext) {
+        setLearnedContext((prev) => ({ ...prev, ...data.learnedContext }));
+      } else if (data.payload?.flags) {
+        setLearnedContext((prev) => {
+          const combined = Array.from(new Set([...(prev.activeTopics || []), ...(data.payload.flags || [])]));
+          return { ...prev, activeTopics: combined, topicsCount: combined.length };
+        });
+      }
     } catch (error) {
       const friendlyError =
         error?.message?.includes("Connection issue")
@@ -415,24 +458,32 @@ export default function ChatPage() {
     .slice()
     .reverse()
     .find((t) => String(t.userMessage || "").trim().length > 10)?.userMessage;
-  const toneClass =
+  const focusAccentClass =
     latestFocus === "emotional_safety"
-      ? "bg-[#1a3a44]/20"
+      ? "border-t-2 border-t-ember/60"
       : latestFocus === "positive_state"
-        ? "bg-[#3a4f3a]/20"
+        ? "border-t-2 border-t-signal/60"
         : latestFocus === "relationships"
-          ? "bg-[#4a3550]/20"
-          : "bg-[#1f2a22]/20";
+          ? "border-t-2 border-t-signal-soft/70"
+          : "";
 
-  const activeModeLabel = { quick: "Quick chat", deep: "Deep reflection", analysis: "Pattern analysis" }[chatMode];
+  const activeModeLabel = {
+    conversational: "Normal Talking",
+    reflection: "Socratic Reflection",
+    quick: "Quick chat",
+    deep: "Deep reflection",
+    analysis: "Pattern analysis",
+  }[chatMode] || "Normal Talking";
   const activePersonaLabel = personas.find((p) => p.id === persona)?.label || "Gentle listener";
+  const learnedTopics = useMemo(
+    () => Array.from(new Set([...(learnedContext.activeTopics || []), ...(learnedContext.topics || [])])),
+    [learnedContext.activeTopics, learnedContext.topics],
+  );
+  const learnedObservations = learnedContext.keyObservations || [];
+  const hasLearnedData = learnedTopics.length > 0 || learnedObservations.length > 0;
 
   return (
-    <div
-      className={`text-ink flex flex-col theme-${themeMode} ${
-        ambientOn ? "living-bg" : ""
-      }`}
-    >
+    <div className={`text-ink flex flex-col ${ambientOn ? "living-bg" : ""}`}>
       <main className="p-3 md:p-6">
         <motion.div
           // Was CSS Grid with an implicit auto row -- an item that asks to
@@ -465,30 +516,62 @@ export default function ChatPage() {
               overflow-hidden, so only the transcript below scrolls --
               header and composer stay fixed in place no matter how long
               the conversation gets. */}
-          <section className={`glass rounded-2xl flex flex-col overflow-hidden xl:h-full xl:flex-1 xl:min-w-0 ${toneClass}`}>
+          <section className={`ui-card flex flex-col overflow-hidden xl:h-full xl:flex-1 xl:min-w-0 ${focusAccentClass}`}>
             <div className="p-4 md:p-5 border-b border-ink/10 flex items-center justify-between gap-3">
               <div>
                 <p className="text-base text-ink/85">{heroGreeting}, {user?.name}</p>
                 <p className="text-sm text-ink/60 mt-1">{smartPrompt}</p>
               </div>
-              <div className="flex items-center gap-2">
-                {/* Was a raw "Confidence 73%" badge -- reads like exposed
-                    model internals rather than something meant for a
-                    wellness app's end user, and it showed "Confidence 0%"
-                    before you'd even sent a message. Now a plain-language
-                    label, shown only once there's an actual response. */}
-                {turns.length > 0 && (
-                  <span className="text-xs px-3 py-1 rounded-full bg-signal/25 border border-ember-soft/35">
-                    {confidenceLabel(meta.confidence)}
-                  </span>
+              <div className="flex items-center gap-2 flex-wrap justify-end">
+                {/* Direct mode switch: Normal Talking vs Socratic Reflection */}
+                <div className="flex items-center gap-1 p-0.5 bg-ink/5 rounded-xl border border-ink/10">
+                  <button
+                    type="button"
+                    onClick={() => setChatMode("conversational")}
+                    className={`text-xs px-3 py-1.5 rounded-lg font-medium transition flex items-center gap-1.5 ${
+                      chatMode === "conversational"
+                        ? "bg-paper text-ink shadow-sm border border-ink/10 font-semibold"
+                        : "text-ink/60 hover:text-ink"
+                    }`}
+                  >
+                    💬 Normal Talking
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setChatMode("reflection")}
+                    className={`text-xs px-3 py-1.5 rounded-lg font-medium transition flex items-center gap-1.5 ${
+                      chatMode === "reflection"
+                        ? "bg-paper text-ink shadow-sm border border-ink/10 font-semibold"
+                        : "text-ink/60 hover:text-ink"
+                    }`}
+                  >
+                    🪞 Reflection
+                  </button>
+                </div>
+
+                {/* Growing Companion Badge */}
+                {hasLearnedData && (
+                  <button
+                    type="button"
+                    onClick={() => setShowLearnedModal((v) => !v)}
+                    aria-expanded={showLearnedModal}
+                    aria-haspopup="dialog"
+                    title="View topics and observations your companion has learned from you"
+                    className="text-xs px-2.5 py-1.5 rounded-xl bg-signal/15 text-signal border border-signal/30 font-medium inline-flex items-center gap-1.5 hover:bg-signal/25 transition"
+                  >
+                    <Sprout size={13} />
+                    <span>Growing Companion</span>
+                    <span className="font-semibold">· {learnedTopics.length} learned</span>
+                  </button>
                 )}
+
                 {turns.length > 0 && (
                   <button
                     type="button"
                     onClick={newChat}
                     disabled={resettingChat}
                     title="Clear this conversation and start fresh"
-                    className="text-xs px-3 py-1 rounded-full bg-ink/5 border border-ink/10 hover:bg-ink/10 inline-flex items-center gap-1.5 disabled:opacity-50"
+                    className="text-xs px-3 py-1.5 rounded-xl bg-ink/5 border border-ink/10 hover:bg-ink/10 inline-flex items-center gap-1.5 disabled:opacity-50"
                   >
                     <RotateCcw size={11} />
                     New chat
@@ -648,11 +731,11 @@ export default function ChatPage() {
             <div ref={listRef} className="flex-1 overflow-y-auto scroll-area p-4 md:p-6 space-y-4">
               {sessionLoading && (
                 <div className="space-y-4">
-                  <div className="rounded-2xl p-3 max-w-2xl ml-auto bg-signal/30 soft-border w-2/3 space-y-2">
+                  <div className="rounded-xl p-3 max-w-2xl ml-auto bg-signal/12 border border-signal/25 w-2/3 space-y-2">
                     <div className="skeleton h-2.5 w-10" />
                     <div className="skeleton h-3 w-full" />
                   </div>
-                  <div className="glass rounded-2xl p-4 max-w-2xl space-y-2">
+                  <div className="rounded-xl bg-paper-sunken border border-ink/10 p-4 max-w-2xl space-y-2">
                     <div className="skeleton h-2.5 w-16" />
                     <div className="skeleton h-3 w-full" />
                     <div className="skeleton h-3 w-4/5" />
@@ -661,7 +744,7 @@ export default function ChatPage() {
               )}
 
               {!sessionLoading && turns.length === 0 && sessionLoadError && (
-                <div className="text-[15px] leading-7 text-ink/75 glass rounded-2xl p-4 max-w-2xl border border-ember/30">
+                <div className="text-[15px] leading-7 text-ink/80 bg-ember/10 rounded-xl p-4 max-w-2xl border border-ember/30">
                   <p>Couldn't load your previous conversation. This may just be empty, or the connection dropped.</p>
                   <button
                     type="button"
@@ -679,7 +762,7 @@ export default function ChatPage() {
               )}
 
               {!sessionLoading && turns.length === 0 && !sessionLoadError && (
-                <div className="text-[15px] leading-7 text-ink/75 glass rounded-2xl p-4 max-w-2xl">
+                <div className="text-[15px] leading-7 text-ink/75 bg-paper-sunken border border-ink/10 rounded-xl p-4 max-w-2xl">
                   Start with anything. ReflectAI will respond like a normal chat and adapt as your topic changes.
                 </div>
               )}
@@ -692,8 +775,8 @@ export default function ChatPage() {
                   transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
                   className="space-y-2"
                 >
-                  <div className="rounded-2xl p-3 max-w-2xl ml-auto bg-signal/30 soft-border">
-                    <p className="text-xs text-signal mb-1">You</p>
+                  <div className="rounded-xl p-3.5 max-w-2xl ml-auto bg-signal/12 border border-signal/25">
+                    <p className="text-xs font-medium text-signal mb-1">You</p>
                     {turn.voiceNote ? (
                       <div className="space-y-1.5">
                         <VoiceNotePlayer voiceNote={turn.voiceNote} localUrl={turn.localUrl} localBars={turn.localBars} />
@@ -711,21 +794,51 @@ export default function ChatPage() {
                       <p className="text-[15px] leading-7">{turn.userMessage}</p>
                     )}
                   </div>
-                  <div className="glass rounded-2xl p-4 max-w-2xl">
-                    <p className="text-xs text-signal mb-1">ReflectAI</p>
+                  <div className="rounded-xl bg-paper-sunken border border-ink/10 p-4 max-w-2xl">
+                    <p className="text-xs font-medium text-signal mb-1">ReflectAI</p>
                     <p className="text-[15px] leading-7">{turn.aiResponse}</p>
                     {turn.evidence?.length > 0 && (
-                      <details className="mt-3 rounded-lg bg-paper-sunken p-2 border border-ink/10 text-sm">
-                        <summary className="cursor-pointer text-signal">Why this response</summary>
+                      <details className="mt-3 rounded-lg bg-paper-raised p-2.5 border border-ink/10 text-sm">
+                        <summary className="cursor-pointer text-signal font-medium flex items-center justify-between gap-2">
+                          <span>
+                            Why this response ({turn.evidence.length})
+                          </span>
+                          {turn.confidence > 0 && (
+                            <span className="text-[11px] font-normal text-ink/55">
+                              {confidenceLabel(turn.confidence)}
+                            </span>
+                          )}
+                        </summary>
                         <div className="mt-2 grid gap-2">
-                          {turn.evidence.map((ev, i) => (
-                            <div key={i} className="rounded-lg bg-ink/5 p-2 border border-ink/10">
-                              <p className="text-signal text-xs">
-                                {ev.date ? new Date(ev.date).toDateString() : "Journal evidence"}
-                              </p>
-                              <p className="text-ink/80">{ev.quote || "Related journal reference."}</p>
-                            </div>
-                          ))}
+                          {turn.evidence.map((ev, i) => {
+                            const entryId = ev.journalId ? String(ev.journalId) : null;
+                            const dateLabel = ev.date ? new Date(ev.date).toDateString() : "Journal evidence";
+                            if (entryId) {
+                              return (
+                                <button
+                                  key={ev.journalId || i}
+                                  type="button"
+                                  onClick={() => setActiveEvidenceEntryId(entryId)}
+                                  className="group w-full text-left rounded-lg bg-paper-sunken p-2.5 border border-ink/10 hover:border-signal/40 hover:bg-signal/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-signal/40 transition"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-signal text-xs font-medium">{dateLabel}</span>
+                                    <span className="inline-flex items-center gap-1 text-[11px] text-ink/50 group-hover:text-signal transition">
+                                      Open entry
+                                      <ArrowUpRight size={12} />
+                                    </span>
+                                  </div>
+                                  <p className="text-ink/80 mt-1">{ev.quote || "Related journal reference."}</p>
+                                </button>
+                              );
+                            }
+                            return (
+                              <div key={i} className="rounded-lg bg-paper-sunken p-2.5 border border-ink/10">
+                                <p className="text-signal text-xs font-medium">{dateLabel}</p>
+                                <p className="text-ink/80 mt-1">{ev.quote || "Related journal reference."}</p>
+                              </div>
+                            );
+                          })}
                         </div>
                       </details>
                     )}
@@ -733,17 +846,17 @@ export default function ChatPage() {
                 </motion.div>
               ))}
               {loading && (
-                <div className="glass rounded-2xl p-3 max-w-2xl">
-                  <p className="text-xs text-signal mb-1">ReflectAI</p>
+                <div className="rounded-xl bg-paper-sunken border border-ink/10 p-3.5 max-w-2xl">
+                  <p className="text-xs font-medium text-signal mb-1">ReflectAI</p>
                   {/* Was a static "Thinking..." line -- an animated indicator
                       reads as more alive while an actual response is being
                       generated. */}
                   <div className="flex items-center gap-2">
                     <span className="text-sm text-ink/70">{statusText || "Thinking"}</span>
                     <span className="flex items-center gap-1">
-                      <span className="typing-dot h-1.5 w-1.5 rounded-full bg-ember-soft" />
-                      <span className="typing-dot h-1.5 w-1.5 rounded-full bg-ember-soft" />
-                      <span className="typing-dot h-1.5 w-1.5 rounded-full bg-ember-soft" />
+                      <span className="typing-dot h-1.5 w-1.5 rounded-full bg-signal" />
+                      <span className="typing-dot h-1.5 w-1.5 rounded-full bg-signal" />
+                      <span className="typing-dot h-1.5 w-1.5 rounded-full bg-signal" />
                     </span>
                   </div>
                 </div>
@@ -821,7 +934,7 @@ export default function ChatPage() {
               was the whole problem). At xl this is a fixed-width column
               that scrolls internally rather than pushing the section's
               height around. */}
-          <aside className="glass rounded-2xl p-4 md:p-5 space-y-4 xl:w-80 xl:shrink-0 xl:h-full xl:overflow-y-auto scroll-area">
+          <aside className="ui-card p-4 md:p-5 space-y-4 xl:w-80 xl:shrink-0 xl:h-full xl:overflow-y-auto scroll-area">
             <div className="flex items-center gap-2">
               <PenSquare size={16} className="text-ink/50" />
               <h3 className="font-medium">Quick journal</h3>
@@ -898,7 +1011,7 @@ export default function ChatPage() {
             {quickEntryStatus && (
               <p
                 role={quickEntryStatus.startsWith("Saved") ? "status" : "alert"}
-                className={`text-sm ${quickEntryStatus.startsWith("Saved") ? "text-ember-soft" : "text-red-300"}`}
+                className={`text-sm font-medium ${quickEntryStatus.startsWith("Saved") ? "text-signal" : "text-ember"}`}
               >
                 {quickEntryStatus}
               </p>
@@ -956,7 +1069,193 @@ export default function ChatPage() {
           <VoiceChatOverlay turns={turns} onSubmit={postChatMessage} onClose={() => setVoiceChatOpen(false)} />
         )}
       </AnimatePresence>
+      <AnimatePresence>
+        {showLearnedModal && (
+          <GrowingCompanionModal
+            topics={learnedTopics}
+            observations={learnedObservations}
+            turnsCount={learnedContext.turnsCount || turns.length}
+            lastActiveMood={learnedContext.lastActiveMood}
+            reducedMotion={reducedMotion}
+            onSelectTopic={(topicLabel) => {
+              setMessage(`Let's reflect on ${topicLabel}`);
+              setShowLearnedModal(false);
+            }}
+            onClose={() => setShowLearnedModal(false)}
+          />
+        )}
+      </AnimatePresence>
+      {activeEvidenceEntryId && (
+        <EntryModalById
+          entryId={activeEvidenceEntryId}
+          onClose={() => setActiveEvidenceEntryId(null)}
+          onUpdated={(updated) =>
+            setRecentEntries((prev) => prev.map((e) => (e._id === updated._id ? updated : e)))
+          }
+          onDeleted={(deletedId) => {
+            setRecentEntries((prev) => prev.filter((e) => e._id !== deletedId));
+            setSelectedEntryId((curr) => (curr === deletedId ? null : curr));
+          }}
+        />
+      )}
+      <ConfirmDialog
+        open={confirmNewChatOpen}
+        title="Start a new chat?"
+        message="This clears the current conversation and starts a fresh thread."
+        confirmLabel="Start new chat"
+        danger
+        busy={resettingChat}
+        onConfirm={executeNewChat}
+        onCancel={() => setConfirmNewChatOpen(false)}
+      />
     </div>
+  );
+}
+
+function formatTopicLabel(raw) {
+  const text = String(raw || "").replace(/[_-]+/g, " ").trim();
+  if (!text) return "";
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+function GrowingCompanionModal({
+  topics,
+  observations,
+  turnsCount,
+  lastActiveMood,
+  reducedMotion,
+  onSelectTopic,
+  onClose,
+}) {
+  const dialogRef = useDialogA11y(onClose);
+
+  return (
+    <motion.div
+      initial={reducedMotion ? undefined : { opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={reducedMotion ? undefined : { opacity: 0 }}
+      transition={{ duration: 0.18 }}
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4"
+    >
+      <motion.div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="growing-companion-title"
+        initial={reducedMotion ? undefined : { opacity: 0, scale: 0.96, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={reducedMotion ? undefined : { opacity: 0, scale: 0.96, y: 8 }}
+        transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+        onClick={(e) => e.stopPropagation()}
+        className="ui-card w-full max-w-lg max-h-[82vh] overflow-y-auto scroll-area p-5 md:p-6 space-y-5 outline-none shadow-2xl"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="space-y-1">
+            <p className="ui-kicker inline-flex items-center gap-1.5 text-signal">
+              <Sprout size={13} />
+              Companion memory
+            </p>
+            <h2 id="growing-companion-title" className="font-serif text-xl text-ink">
+              Growing Companion
+            </h2>
+            <p className="text-sm text-ink/65">
+              Themes and observations ReflectAI has picked up across your conversations.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Growing Companion"
+            className="p-2 rounded-lg text-ink/60 hover:text-ink hover:bg-ink/10 transition shrink-0"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2.5">
+          <div className="rounded-xl bg-paper-sunken border border-ink/10 p-3">
+            <p className="text-[11px] uppercase tracking-wider text-ink/55">Topics</p>
+            <p className="text-lg font-semibold text-ink mt-0.5">{topics.length}</p>
+          </div>
+          <div className="rounded-xl bg-paper-sunken border border-ink/10 p-3">
+            <p className="text-[11px] uppercase tracking-wider text-ink/55">Observations</p>
+            <p className="text-lg font-semibold text-ink mt-0.5">{observations.length}</p>
+          </div>
+          <div className="rounded-xl bg-paper-sunken border border-ink/10 p-3">
+            <p className="text-[11px] uppercase tracking-wider text-ink/55">Turns</p>
+            <p className="text-lg font-semibold text-ink mt-0.5">{turnsCount}</p>
+          </div>
+        </div>
+
+        {lastActiveMood && (
+          <div className="flex items-center justify-between rounded-xl bg-paper-sunken border border-ink/10 px-3.5 py-2.5">
+            <span className="text-xs text-ink/60">Last noticed mood</span>
+            <span className="inline-flex items-center gap-2 text-xs font-medium text-ink capitalize">
+              <span className="h-2 w-2 rounded-full" style={moodDotStyle(lastActiveMood, 0.9)} />
+              {moodMeta[lastActiveMood]?.label || lastActiveMood}
+            </span>
+          </div>
+        )}
+
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-ink/60">Learned topics</h3>
+            {topics.length > 0 && (
+              <span className="text-[11px] text-ink/50">Click any topic to reflect on it</span>
+            )}
+          </div>
+          {topics.length > 0 ? (
+            <div className="flex flex-wrap gap-2">
+              {topics.map((topic) => {
+                const label = formatTopicLabel(topic);
+                return (
+                  <button
+                    key={topic}
+                    type="button"
+                    onClick={() => onSelectTopic(label.toLowerCase())}
+                    className="text-xs px-3 py-1.5 rounded-full bg-signal/12 text-signal border border-signal/25 hover:bg-signal/20 transition font-medium"
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="text-sm text-ink/55 italic">No recurring topics captured yet.</p>
+          )}
+        </div>
+
+        <div className="space-y-2.5">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-ink/60">Key observations</h3>
+          {observations.length > 0 ? (
+            <ul className="space-y-2">
+              {observations.map((obs, index) => (
+                <li
+                  key={index}
+                  className="rounded-xl bg-paper-sunken border border-ink/10 p-3 text-sm text-ink/85 leading-relaxed flex items-start gap-2.5"
+                >
+                  <Sparkles size={14} className="text-signal shrink-0 mt-0.5" />
+                  <span>{obs}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-ink/55 italic">
+              As you keep chatting, key takeaways and recurring patterns will appear here.
+            </p>
+          )}
+        </div>
+
+        <div className="pt-2 border-t border-ink/10 flex items-center justify-between gap-3">
+          <p className="text-xs text-ink/50">Stored privately with your chat session.</p>
+          <button type="button" onClick={onClose} className="ui-button-ghost text-sm px-4 py-2">
+            Close
+          </button>
+        </div>
+      </motion.div>
+    </motion.div>
   );
 }
 

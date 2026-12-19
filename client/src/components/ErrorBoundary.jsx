@@ -42,12 +42,12 @@ export default class ErrorBoundary extends Component {
     return (
       <div className="min-h-screen page-gradient flex items-center justify-center px-4">
         <div className="ui-card rounded-2xl p-6 w-full max-w-sm text-center">
-          <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-red-500/10 text-red-400">
+          <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-[rgb(var(--danger)/0.12)] text-danger">
             <AlertTriangle size={18} />
           </div>
           <h1 className="text-lg font-semibold font-display">Something went wrong</h1>
           <p className="text-sm text-ink/70 mt-2">
-            Reflect hit an unexpected error. Your data is safe -- reloading usually fixes this.
+            Equoria hit an unexpected error. Your data is safe -- reloading usually fixes this.
           </p>
           <button
             type="button"

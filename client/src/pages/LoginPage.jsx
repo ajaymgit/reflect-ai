@@ -108,7 +108,7 @@ export default function LoginPage() {
               <h2 className="ui-title mt-1">Sign in to Equoria</h2>
             </div>
             {infoMessage && (
-              <p role="status" className="text-sm text-emerald-300 bg-emerald-500/10 rounded-lg px-3 py-2">
+              <p role="status" className="text-sm text-success bg-[rgb(var(--success)/0.12)] rounded-lg px-3 py-2">
                 {infoMessage}
               </p>
             )}
@@ -126,7 +126,7 @@ export default function LoginPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
-            {error && <p role="alert" className="text-red-300 text-sm">{error}</p>}
+            {error && <p role="alert" className="text-danger text-sm">{error}</p>}
             <button className="w-full p-3 ui-button-primary" disabled={submitting}>
               {submitting ? "Signing in..." : "Login"}
             </button>
@@ -161,7 +161,7 @@ export default function LoginPage() {
               autoFocus
               required
             />
-            {error && <p role="alert" className="text-red-300 text-sm">{error}</p>}
+            {error && <p role="alert" className="text-danger text-sm">{error}</p>}
             <button className="w-full p-3 ui-button-primary" disabled={submitting}>
               {submitting ? "Verifying..." : "Verify"}
             </button>

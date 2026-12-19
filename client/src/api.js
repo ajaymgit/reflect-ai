@@ -1,4 +1,4 @@
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
+export const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5005";
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -115,6 +115,58 @@ export async function apiFetch(path, options = {}) {
       // tokens so the next auth check (AuthContext's mount effect, or the
       // next protected-route navigation) correctly treats this as logged out,
       // instead of silently retrying a dead access token forever.
+      localStorage.removeItem("reflectai_token");
+      localStorage.removeItem("reflectai_refresh_token");
+    }
+    throw error;
+  }
+}
+
+async function apiFetchBlobOnce(path, options = {}) {
+  const token = localStorage.getItem("reflectai_token");
+  const headers = { ...(options.headers || {}) };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const url = `${API_URL}${path}`;
+  const requestOptions = { ...options, headers };
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const res = await fetch(url, requestOptions);
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        const err = new Error(data.message || "Export failed. Please try again.");
+        err.details = data.details;
+        err.status = res.status;
+        throw err;
+      }
+      return await res.blob();
+    } catch (error) {
+      const isNetworkFailure = error?.status === undefined;
+      const isLastAttempt = attempt === 1;
+      if (isNetworkFailure && !isLastAttempt) {
+        await sleep(350);
+        continue;
+      }
+      if (isNetworkFailure && error?.message?.includes("Failed to fetch")) {
+        throw new Error("Connection issue. Please wait a second and try again.");
+      }
+      throw error;
+    }
+  }
+}
+
+// Blob counterpart to apiFetch for file downloads (JSON/CSV exports) so they
+// share the exact same API_URL base and 401 refresh-token retry logic.
+export async function apiFetchBlob(path, options = {}) {
+  try {
+    return await apiFetchBlobOnce(path, options);
+  } catch (error) {
+    if (error?.status === 401 && !NO_REFRESH_RETRY_PATHS.has(path)) {
+      const newToken = await refreshAccessToken();
+      if (newToken) {
+        localStorage.setItem("reflectai_token", newToken);
+        return apiFetchBlobOnce(path, options);
+      }
       localStorage.removeItem("reflectai_token");
       localStorage.removeItem("reflectai_refresh_token");
     }

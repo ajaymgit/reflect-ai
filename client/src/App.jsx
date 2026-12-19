@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import AppShell from "./components/AppShell";
 import AuthRedirect from "./components/AuthRedirect";
 import ProtectedRoute from "./components/ProtectedRoute";
+import RouteFallback from "./components/RouteFallback";
 import { applyStoredTheme } from "./utils/theme";
 
 const LandingPage = lazy(() => import("./pages/LandingPage"));
@@ -40,11 +41,8 @@ export default function App() {
     applyStoredTheme();
   }, []);
 
-  const routeFallback = (
-    <div className="min-h-[40vh] flex items-center justify-center text-ink/70 text-sm">
-      Loading your space...
-    </div>
-  );
+  const appFallback = <RouteFallback variant="app" />;
+  const screenFallback = <RouteFallback variant="screen" />;
 
   return (
     <Routes>
@@ -60,7 +58,7 @@ export default function App() {
         path="/welcome"
         element={
           <AuthRedirect>
-            <Suspense fallback={routeFallback}>
+            <Suspense fallback={screenFallback}>
               <LandingPage />
             </Suspense>
           </AuthRedirect>
@@ -70,7 +68,7 @@ export default function App() {
         path="/login"
         element={
           <AuthRedirect>
-            <Suspense fallback={routeFallback}>
+            <Suspense fallback={screenFallback}>
               <LoginPage />
             </Suspense>
           </AuthRedirect>
@@ -80,7 +78,7 @@ export default function App() {
         path="/register"
         element={
           <AuthRedirect>
-            <Suspense fallback={routeFallback}>
+            <Suspense fallback={screenFallback}>
               <RegisterPage />
             </Suspense>
           </AuthRedirect>
@@ -93,7 +91,7 @@ export default function App() {
       <Route
         path="/forgot-password"
         element={
-          <Suspense fallback={routeFallback}>
+          <Suspense fallback={screenFallback}>
             <ForgotPasswordPage />
           </Suspense>
         }
@@ -101,7 +99,7 @@ export default function App() {
       <Route
         path="/reset-password"
         element={
-          <Suspense fallback={routeFallback}>
+          <Suspense fallback={screenFallback}>
             <ResetPasswordPage />
           </Suspense>
         }
@@ -112,7 +110,7 @@ export default function App() {
       <Route
         path="/privacy"
         element={
-          <Suspense fallback={routeFallback}>
+          <Suspense fallback={screenFallback}>
             <PrivacyPolicyPage />
           </Suspense>
         }
@@ -120,7 +118,7 @@ export default function App() {
       <Route
         path="/terms"
         element={
-          <Suspense fallback={routeFallback}>
+          <Suspense fallback={screenFallback}>
             <TermsPage />
           </Suspense>
         }
@@ -136,7 +134,7 @@ export default function App() {
         <Route
           path="dashboard"
           element={
-            <Suspense fallback={routeFallback}>
+            <Suspense fallback={appFallback}>
               <DashboardPage />
             </Suspense>
           }
@@ -144,7 +142,7 @@ export default function App() {
         <Route
           path="journal/new"
           element={
-            <Suspense fallback={routeFallback}>
+            <Suspense fallback={appFallback}>
               <JournalPage />
             </Suspense>
           }
@@ -157,7 +155,7 @@ export default function App() {
         <Route
           path="year-in-review"
           element={
-            <Suspense fallback={routeFallback}>
+            <Suspense fallback={appFallback}>
               <YearInReviewPage />
             </Suspense>
           }
@@ -165,7 +163,7 @@ export default function App() {
         <Route
           path="retrospect"
           element={
-            <Suspense fallback={routeFallback}>
+            <Suspense fallback={appFallback}>
               <RetrospectPage />
             </Suspense>
           }
@@ -173,7 +171,7 @@ export default function App() {
         <Route
           path="chat"
           element={
-            <Suspense fallback={routeFallback}>
+            <Suspense fallback={appFallback}>
               <ChatPage />
             </Suspense>
           }
@@ -181,7 +179,7 @@ export default function App() {
         <Route
           path="health"
           element={
-            <Suspense fallback={routeFallback}>
+            <Suspense fallback={appFallback}>
               <HealthPage />
             </Suspense>
           }
@@ -189,7 +187,7 @@ export default function App() {
         <Route
           path="settings"
           element={
-            <Suspense fallback={routeFallback}>
+            <Suspense fallback={appFallback}>
               <SettingsPage />
             </Suspense>
           }
@@ -198,7 +196,7 @@ export default function App() {
         <Route
           path="more"
           element={
-            <Suspense fallback={routeFallback}>
+            <Suspense fallback={appFallback}>
               <MorePage />
             </Suspense>
           }
@@ -211,7 +209,7 @@ export default function App() {
       <Route
         path="*"
         element={
-          <Suspense fallback={routeFallback}>
+          <Suspense fallback={screenFallback}>
             <NotFoundPage />
           </Suspense>
         }

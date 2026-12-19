@@ -35,7 +35,7 @@ export default function AppLockScreen({ onUnlock }) {
           <Lock size={18} className="text-ink-faint" />
           <h1 className="text-lg font-semibold font-display">Enter your PIN</h1>
         </div>
-        <p className="text-xs text-ink/60 mb-4">Reflect is locked. Enter your PIN to continue.</p>
+        <p className="text-xs text-ink/60 mb-4">Equoria is locked. Enter your PIN to continue.</p>
         <form onSubmit={handleSubmit} className="space-y-3">
           <PinInput
             value={pin}
@@ -45,7 +45,7 @@ export default function AppLockScreen({ onUnlock }) {
             required
           />
           {error && (
-            <p role="alert" className="text-xs text-red-300">
+            <p role="alert" className="text-xs text-danger">
               {error}
             </p>
           )}

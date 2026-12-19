@@ -34,10 +34,12 @@
   --signal-deep: 37 47 143; /* #252F8F */
   --ember: 225 80 44; /* #E1502C */
   --ember-soft: 244 169 138; /* #F4A98A */
+  --danger: 185 28 28; /* #B91C1C -- WCAG AA on light surfaces */
+  --success: 21 128 61; /* #15803D -- WCAG AA on light surfaces */
 }
 
 /* Midnight -- a deep forest-green dark mode, not the generic near-black
-   "invert the ivory" swap this used to be. Only the 9 tokens above change;
+   "invert the ivory" swap this used to be. Only the theme tokens above change;
    every surface/text/accent in the app inherits from them. Signal and
    ember both shift a step brighter/softer than their light-mode values --
    the light-mode hexes read muddy against a dark green base rather than
@@ -52,6 +54,8 @@ body[data-theme-mode="midnight"] {
   --signal-deep: 82 96 214; /* #5260D6 */
   --ember: 237 137 103; /* #ED8967 */
   --ember-soft: 247 189 163; /* #F7BDA3 */
+  --danger: 248 113 113; /* #F87171 -- WCAG AA on dark surfaces */
+  --success: 74 222 128; /* #4ADE80 -- WCAG AA on dark surfaces */
 }
 
 /* Organic -- a third theme, colors only (same fonts/shapes/layout as
@@ -60,7 +64,7 @@ body[data-theme-mode="midnight"] {
    sage green as the secondary accent (replaces coral "ember"). Light and
    dark variants both live here so it behaves like Daylight/Midnight -- pick
    "Organic" as the theme, then Daylight/Midnight still choose which of
-   these two runs. Only the 9 tokens change, same as Midnight above; every
+   these two runs. Only the theme tokens change, same as Midnight above; every
    surface/text/accent in the app inherits from them automatically. */
 body[data-theme-mode="organic-light"] {
   --paper: 245 238 221; /* #F5EEDD warm cream */
@@ -77,6 +81,8 @@ body[data-theme-mode="organic-light"] {
   --ember: 143 168 114; /* #8FA872 sage green -- selected states, positive
      callouts */
   --ember-soft: 199 217 174; /* #C7D9AE */
+  --danger: 185 28 28; /* #B91C1C */
+  --success: 21 128 61; /* #15803D */
 }
 body[data-theme-mode="organic-dark"] {
   --paper: 27 21 16; /* #1B1510 near-black warm brown, not pure black --
@@ -91,6 +97,8 @@ body[data-theme-mode="organic-dark"] {
      the deep/pressed shade here */
   --ember: 168 192 138; /* #A8C08A sage brightened for dark contrast */
   --ember-soft: 203 219 180; /* #CBDBB4 */
+  --danger: 248 113 113; /* #F87171 */
+  --success: 74 222 128; /* #4ADE80 */
 }
 
 body {
@@ -315,6 +323,14 @@ a.ui-card:active {
   background: var(--accent-ember);
 }
 
+.text-danger {
+  color: rgb(var(--danger));
+}
+
+.text-success {
+  color: rgb(var(--success));
+}
+
 /* ---- Inputs ---- */
 
 .ui-input {
@@ -406,16 +422,16 @@ a.ui-card:active {
    language instead of a generic Bootstrap danger red. */
 .ui-button-danger {
   border-radius: 0.25rem;
-  border: 1.5px solid rgba(194, 87, 74, 0.5);
-  background: rgba(194, 87, 74, 0.08);
-  color: #a3392e;
+  border: 1.5px solid rgb(var(--danger) / 0.5);
+  background: rgb(var(--danger) / 0.08);
+  color: rgb(var(--danger));
   font-weight: 600;
   transition: transform 0.08s ease, border-color 0.15s ease, background 0.15s ease;
 }
 
 .ui-button-danger:hover {
-  border-color: rgba(194, 87, 74, 0.8);
-  background: rgba(194, 87, 74, 0.14);
+  border-color: rgb(var(--danger) / 0.8);
+  background: rgb(var(--danger) / 0.14);
 }
 
 .ui-button-danger:active {

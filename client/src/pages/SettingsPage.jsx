@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Bell, Download, HeartPulse, KeyRound, Lock, LogOut, Monitor, Palette, ShieldCheck, Trash2, UserRound } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
-import { apiFetch, describeError } from "../api";
+import { API_URL, apiFetch, apiFetchBlob, describeError } from "../api";
 import { useAuth } from "../context/AuthContext";
+import ConfirmDialog from "../components/ConfirmDialog";
 import PasswordInput from "../components/PasswordInput";
 import PinInput from "../components/PinInput";
 import usePrefersReducedMotion from "../hooks/usePrefersReducedMotion";
@@ -127,17 +128,17 @@ export default function SettingsPage() {
   const [hasCustomSurfaceHue, setHasCustomSurfaceHue] = useState(() => hasStoredHue("surfaceHue"));
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutStatus, setLogoutStatus] = useState("");
+  const [confirmLogoutAllOpen, setConfirmLogoutAllOpen] = useState(false);
   const { logout, user, setUser } = useAuth();
   const navigate = useNavigate();
 
-  async function handleLogoutEverywhere() {
-    // Same re-entrancy guard as JournalPage's save()/ChatPage's sendMessage --
-    // window.confirm() blocks a second click from opening a second dialog,
-    // but a fast repeated Enter/click right after confirming (before React
-    // commits the disabled state from setLoggingOut(true)) can still call
-    // this a second time.
+  function handleLogoutEverywhere() {
     if (loggingOut) return;
-    if (!window.confirm("Log out on every device and browser, including this one?")) return;
+    setConfirmLogoutAllOpen(true);
+  }
+
+  async function executeLogoutEverywhere() {
+    if (loggingOut) return;
     setLoggingOut(true);
     setLogoutStatus("");
     try {
@@ -150,6 +151,7 @@ export default function SettingsPage() {
     } catch (err) {
       setLogoutStatus(describeError(err));
       setLoggingOut(false);
+      setConfirmLogoutAllOpen(false);
     }
   }
 
@@ -319,7 +321,7 @@ export default function SettingsPage() {
         <motion.div variants={iVariants} className="ui-card rounded-2xl p-5">
           <p className="ui-kicker">Settings</p>
           <h2 className="ui-title mt-1">Preferences</h2>
-          <p className="text-sm text-ink/70 mt-2">Account, security, and how ReflectAI works for you.</p>
+          <p className="text-sm text-ink/70 mt-2">Account, security, and how Equoria works for you.</p>
         </motion.div>
 
         {/* Two columns on desktop instead of one long vertical stack --
@@ -486,7 +488,7 @@ export default function SettingsPage() {
                   {loggingOut ? "Logging out..." : "Log out everywhere"}
                 </button>
               </div>
-              {logoutStatus && <p role="alert" className="text-xs text-red-300 mt-2">{logoutStatus}</p>}
+              {logoutStatus && <p role="alert" className="text-xs text-danger mt-2">{logoutStatus}</p>}
             </SectionCard>
 
             {/* Previously the only way to change a password at all was the
@@ -532,6 +534,16 @@ export default function SettingsPage() {
           </Link>
         </motion.p>
       </motion.div>
+      <ConfirmDialog
+        open={confirmLogoutAllOpen}
+        title="Log out everywhere?"
+        message="Log out on every device and browser, including this one?"
+        confirmLabel="Log out everywhere"
+        danger
+        busy={loggingOut}
+        onConfirm={executeLogoutEverywhere}
+        onCancel={() => setConfirmLogoutAllOpen(false)}
+      />
     </main>
   );
 }
@@ -594,6 +606,7 @@ function ActiveSessionsSection() {
   const [sessions, setSessions] = useState(null);
   const [error, setError] = useState("");
   const [revokingId, setRevokingId] = useState(null);
+  const [sessionToRevoke, setSessionToRevoke] = useState(null);
 
   function load() {
     setError("");
@@ -606,23 +619,23 @@ function ActiveSessionsSection() {
     load();
   }, []);
 
-  async function revoke(session) {
+  function revoke(session) {
     if (revokingId) return;
-    const label = session.device === "Unknown device" ? "this session" : session.device;
-    if (
-      !window.confirm(
-        `Sign out ${label}? It'll be signed out the next time it needs to refresh -- within about 15 minutes.`,
-      )
-    ) {
-      return;
-    }
+    setSessionToRevoke(session);
+  }
+
+  async function executeRevoke() {
+    if (!sessionToRevoke || revokingId) return;
+    const session = sessionToRevoke;
     setRevokingId(session.id);
     setError("");
     try {
       await apiFetch(`/api/auth/sessions/${session.id}`, { method: "DELETE" });
       setSessions((prev) => (prev || []).filter((s) => s.id !== session.id));
+      setSessionToRevoke(null);
     } catch (err) {
       setError(describeError(err));
+      setSessionToRevoke(null);
     } finally {
       setRevokingId(null);
     }
@@ -637,7 +650,7 @@ function ActiveSessionsSection() {
       <p className="text-xs text-ink/70 max-w-md">
         Every device currently signed in to your account. If you don't recognize one, sign it out.
       </p>
-      {error && <p role="alert" className="text-xs text-red-300 mt-2">{error}</p>}
+      {error && <p role="alert" className="text-xs text-danger mt-2">{error}</p>}
       {sessions && sessions.length > 0 && (
         <div className="mt-3 divide-y divide-ink/8">
           {sessions.map((session) => (
@@ -658,7 +671,7 @@ function ActiveSessionsSection() {
                   type="button"
                   onClick={() => revoke(session)}
                   disabled={revokingId === session.id}
-                  className="shrink-0 text-xs px-3 py-1.5 rounded-lg border border-ink/15 bg-ink/5 hover:bg-red-500/10 hover:border-red-400/30 hover:text-red-300 transition disabled:opacity-50"
+                  className="shrink-0 text-xs px-3 py-1.5 rounded-lg border border-ink/15 bg-ink/5 hover:bg-[rgb(var(--danger)/0.12)] hover:border-[rgb(var(--danger)/0.4)] hover:text-[rgb(var(--danger))] transition disabled:opacity-50"
                 >
                   {revokingId === session.id ? "Signing out..." : "Sign out"}
                 </button>
@@ -670,6 +683,20 @@ function ActiveSessionsSection() {
       {sessions && sessions.length === 0 && (
         <p className="text-xs text-ink/50 mt-3">No active sessions found.</p>
       )}
+      <ConfirmDialog
+        open={Boolean(sessionToRevoke)}
+        title={
+          sessionToRevoke
+            ? `Sign out ${sessionToRevoke.device === "Unknown device" ? "this session" : sessionToRevoke.device}?`
+            : "Sign out session?"
+        }
+        message="It'll be signed out the next time it needs to refresh — within about 15 minutes."
+        confirmLabel="Sign out"
+        danger
+        busy={Boolean(revokingId)}
+        onConfirm={executeRevoke}
+        onCancel={() => setSessionToRevoke(null)}
+      />
     </div>
   );
 }
@@ -693,21 +720,13 @@ function ExportSection() {
   const [busyHealth, setBusyHealth] = useState(false);
   const [error, setError] = useState("");
 
-  // Shared by both downloads -- fetched manually (not via the shared
-  // apiFetch helper) since that helper always calls res.json() and returns
-  // parsed data; this needs the raw response as a Blob so the browser can
-  // trigger an actual file download via a temporary object URL.
+  // Shared by all export downloads -- uses apiFetchBlob so downloads hit
+  // the canonical API_URL and transparently refresh expired access tokens.
   async function downloadFile(path, filename, setBusy) {
     setBusy(true);
     setError("");
     try {
-      const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000";
-      const token = localStorage.getItem("reflectai_token");
-      const res = await fetch(`${apiBase}${path}`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
-      if (!res.ok) throw new Error("Export failed. Please try again.");
-      const blob = await res.blob();
+      const blob = await apiFetchBlob(path);
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -717,7 +736,7 @@ function ExportSection() {
       a.remove();
       URL.revokeObjectURL(url);
     } catch (err) {
-      setError(err?.message || "Export failed. Please try again.");
+      setError(describeError(err));
     } finally {
       setBusy(false);
     }
@@ -736,7 +755,7 @@ function ExportSection() {
         </div>
         <button
           type="button"
-          onClick={() => downloadFile("/api/export/all", `reflectai-export-${today}.json`, setBusyAll)}
+          onClick={() => downloadFile("/api/export/all", `equoria-export-${today}.json`, setBusyAll)}
           disabled={busyAll}
           className="ui-button-ghost px-4 py-2.5 min-h-11 text-sm disabled:opacity-60"
         >
@@ -758,7 +777,7 @@ function ExportSection() {
         </div>
         <button
           type="button"
-          onClick={() => downloadFile("/api/export/journal.csv", `reflectai-journal-${today}.csv`, setBusyCsv)}
+          onClick={() => downloadFile("/api/export/journal.csv", `equoria-journal-${today}.csv`, setBusyCsv)}
           disabled={busyCsv}
           className="ui-button-ghost px-4 py-2.5 min-h-11 text-sm disabled:opacity-60"
         >
@@ -777,7 +796,7 @@ function ExportSection() {
         </div>
         <button
           type="button"
-          onClick={() => downloadFile("/api/export/keepsakes.csv", `reflectai-keepsakes-${today}.csv`, setBusyKeepsakes)}
+          onClick={() => downloadFile("/api/export/keepsakes.csv", `equoria-keepsakes-${today}.csv`, setBusyKeepsakes)}
           disabled={busyKeepsakes}
           className="ui-button-ghost px-4 py-2.5 min-h-11 text-sm disabled:opacity-60"
         >
@@ -797,14 +816,14 @@ function ExportSection() {
         </div>
         <button
           type="button"
-          onClick={() => downloadFile("/api/export/health.csv", `reflectai-health-${today}.csv`, setBusyHealth)}
+          onClick={() => downloadFile("/api/export/health.csv", `equoria-health-${today}.csv`, setBusyHealth)}
           disabled={busyHealth}
           className="ui-button-ghost px-4 py-2.5 min-h-11 text-sm disabled:opacity-60"
         >
           {busyHealth ? "Preparing..." : "Download as CSV"}
         </button>
       </div>
-      {error && <p role="alert" className="text-xs text-red-300 mt-2">{error}</p>}
+      {error && <p role="alert" className="text-xs text-danger mt-2">{error}</p>}
     </div>
   );
 }
@@ -911,7 +930,7 @@ function ReminderSection({ user, setUser }) {
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.2, ease: "easeOut" }}
-                className="text-xs text-emerald-300"
+                className="text-xs text-success"
                 role="status"
               >
                 Saved
@@ -920,7 +939,7 @@ function ReminderSection({ user, setUser }) {
           </AnimatePresence>
         </div>
       )}
-      {error && <p role="alert" className="text-xs text-red-300 mt-2">{error}</p>}
+      {error && <p role="alert" className="text-xs text-danger mt-2">{error}</p>}
     </div>
   );
 }
@@ -993,14 +1012,14 @@ function WeeklyDigestSection({ user, setUser }) {
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.2, ease: "easeOut" }}
-              className="text-xs text-emerald-300"
+              className="text-xs text-success"
             >
               Saved
             </motion.span>
           )}
         </AnimatePresence>
       </div>
-      {error && <p role="alert" className="text-xs text-red-300 mt-2">{error}</p>}
+      {error && <p role="alert" className="text-xs text-danger mt-2">{error}</p>}
     </div>
   );
 }
@@ -1018,11 +1037,20 @@ function AppleHealthSection() {
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState(null);
-  const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000";
+  const [confirmRegenerateOpen, setConfirmRegenerateOpen] = useState(false);
+  const apiBase = API_URL;
   const syncUrl = `${apiBase}/api/health-data/sync`;
 
-  async function generateToken() {
-    if (token && !window.confirm("Generating a new token immediately invalidates the current one. Continue?")) return;
+  function generateToken() {
+    if (busy) return;
+    if (token) {
+      setConfirmRegenerateOpen(true);
+      return;
+    }
+    executeGenerateToken();
+  }
+
+  async function executeGenerateToken() {
     setError("");
     setBusy(true);
     try {
@@ -1036,8 +1064,10 @@ function AppleHealthSection() {
       const payload = JSON.stringify({ serverURL: apiBase, token: data.token });
       const dataUrl = await QRCode.toDataURL(payload, { width: 220, margin: 1 });
       setQrDataUrl(dataUrl);
+      setConfirmRegenerateOpen(false);
     } catch (err) {
       setError(describeError(err));
+      setConfirmRegenerateOpen(false);
     } finally {
       setBusy(false);
     }
@@ -1077,7 +1107,7 @@ function AppleHealthSection() {
         </button>
       </div>
 
-      {error && <p role="alert" className="text-xs text-red-300 mt-2">{error}</p>}
+      {error && <p role="alert" className="text-xs text-danger mt-2">{error}</p>}
 
       {token && (
         <div className="mt-3 space-y-3 border-t border-ink/10 pt-3">
@@ -1122,6 +1152,16 @@ function AppleHealthSection() {
           <p className="text-xs text-ink/50">Sync endpoint: <span className="font-mono">{syncUrl}</span></p>
         </div>
       )}
+      <ConfirmDialog
+        open={confirmRegenerateOpen}
+        title="Generate a new sync token?"
+        message="Generating a new token immediately invalidates the current one."
+        confirmLabel="Generate new token"
+        danger
+        busy={busy}
+        onConfirm={executeGenerateToken}
+        onCancel={() => setConfirmRegenerateOpen(false)}
+      />
     </div>
   );
 }
@@ -1140,6 +1180,7 @@ function GoogleHealthSection() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [syncResult, setSyncResult] = useState("");
+  const [confirmDisconnectOpen, setConfirmDisconnectOpen] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
 
   useEffect(() => {
@@ -1183,16 +1224,22 @@ function GoogleHealthSection() {
     }
   }
 
-  async function disconnect() {
-    if (!window.confirm("Disconnect Google Health? Past synced data stays, but nothing new will sync.")) return;
+  function disconnect() {
+    if (busy) return;
+    setConfirmDisconnectOpen(true);
+  }
+
+  async function executeDisconnect() {
     setError("");
     setBusy(true);
     try {
       await apiFetch("/api/google-health/disconnect", { method: "POST" });
       setStatus((prev) => ({ ...prev, connected: false, connectedAt: null, needsReconnect: false }));
       setSyncResult("");
+      setConfirmDisconnectOpen(false);
     } catch (err) {
       setError(describeError(err));
+      setConfirmDisconnectOpen(false);
     } finally {
       setBusy(false);
     }
@@ -1254,7 +1301,7 @@ function GoogleHealthSection() {
       </div>
 
       {notice && <p className="text-xs text-signal mt-2">{notice}</p>}
-      {error && <p role="alert" className="text-xs text-red-300 mt-2">{error}</p>}
+      {error && <p role="alert" className="text-xs text-danger mt-2">{error}</p>}
 
       {status.connected && (
         <div className="mt-3 space-y-2 border-t border-ink/10 pt-3">
@@ -1279,6 +1326,16 @@ function GoogleHealthSection() {
           {syncResult && <p className="text-xs text-ink/50">{syncResult}</p>}
         </div>
       )}
+      <ConfirmDialog
+        open={confirmDisconnectOpen}
+        title="Disconnect Google Health?"
+        message="Past synced data stays, but nothing new will sync."
+        confirmLabel="Disconnect"
+        danger
+        busy={busy}
+        onConfirm={executeDisconnect}
+        onCancel={() => setConfirmDisconnectOpen(false)}
+      />
     </div>
   );
 }
@@ -1289,6 +1346,8 @@ function TwoFactorSection({ user, setUser }) {
   // completes it, the server-side pending secret just sits unused (it can't
   // enable 2FA on its own, see server/src/modules/auth/routes.js).
   const [setup, setSetup] = useState(null);
+  const [qrDataUrl, setQrDataUrl] = useState(null);
+  const [secretCopied, setSecretCopied] = useState(false);
   const [code, setCode] = useState("");
   const [backupCodes, setBackupCodes] = useState(null);
   const [showDisable, setShowDisable] = useState(false);
@@ -1296,6 +1355,16 @@ function TwoFactorSection({ user, setUser }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [codesCopied, setCodesCopied] = useState(false);
+
+  async function copySecret() {
+    if (!setup?.secret) return;
+    try {
+      await navigator.clipboard.writeText(setup.secret);
+      setSecretCopied(true);
+    } catch {
+      setError("Couldn't copy automatically -- select and copy the key manually.");
+    }
+  }
 
   // See copyToken's comment in AppleHealthSection above -- same
   // clipboard.writeText() footgun (can throw synchronously rather than just
@@ -1327,9 +1396,21 @@ function TwoFactorSection({ user, setUser }) {
   async function startSetup() {
     setError("");
     setBusy(true);
+    setSecretCopied(false);
     try {
       const data = await apiFetch("/api/auth/2fa/setup", { method: "POST" });
       setSetup(data);
+      if (data?.otpauthUri) {
+        try {
+          const QRCode = (await import("qrcode")).default;
+          const dataUrl = await QRCode.toDataURL(data.otpauthUri, { width: 220, margin: 1 });
+          setQrDataUrl(dataUrl);
+        } catch {
+          setQrDataUrl(null);
+        }
+      } else {
+        setQrDataUrl(null);
+      }
     } catch (err) {
       setError(describeError(err));
     } finally {
@@ -1359,6 +1440,8 @@ function TwoFactorSection({ user, setUser }) {
       setCodesCopied(false);
       setUser((prev) => ({ ...prev, twoFactorEnabled: true }));
       setSetup(null);
+      setQrDataUrl(null);
+      setSecretCopied(false);
       setCode("");
     } catch (err) {
       setError(describeError(err));
@@ -1422,17 +1505,54 @@ function TwoFactorSection({ user, setUser }) {
         )}
       </div>
 
-      {error && <p role="alert" className="text-xs text-red-300 mt-2">{error}</p>}
+      {error && <p role="alert" className="text-xs text-danger mt-2">{error}</p>}
 
       {setup && (
-        <form onSubmit={confirmSetup} className="mt-3 space-y-2 border-t border-ink/10 pt-3">
-          <p className="text-xs text-ink/70">
-            Scan this into your authenticator app (Google Authenticator, Authy, 1Password, etc.), or enter the key
-            manually:
-          </p>
-          <p className="text-xs font-mono break-all bg-paper-sunken rounded-lg p-2">{setup.secret}</p>
+        <form onSubmit={confirmSetup} className="mt-3 space-y-3 border-t border-ink/10 pt-3">
+          <div className="flex flex-col sm:flex-row gap-3 items-start">
+            {qrDataUrl && (
+              <div className="shrink-0 rounded-xl overflow-hidden border border-ink/15 bg-white p-2">
+                <img
+                  src={qrDataUrl}
+                  alt="QR code to scan with your authenticator app"
+                  width={152}
+                  height={152}
+                />
+              </div>
+            )}
+            <div className="flex-1 space-y-2 min-w-0">
+              <p className="text-xs text-ink/70">
+                Scan this QR code with your authenticator app (Google Authenticator, Authy, 1Password, etc.), or enter
+                the setup key manually:
+              </p>
+              <div className="flex items-center gap-2">
+                <p className="text-xs font-mono break-all bg-paper-sunken rounded-lg p-2 flex-1">{setup.secret}</p>
+                <button
+                  type="button"
+                  onClick={copySecret}
+                  className="ui-button-ghost px-3 py-2 text-xs shrink-0 overflow-hidden"
+                >
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.span
+                      key={secretCopied ? "copied" : "copy"}
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -6 }}
+                      transition={{ duration: 0.15, ease: "easeOut" }}
+                      className="inline-block"
+                    >
+                      {secretCopied ? "Copied" : "Copy"}
+                    </motion.span>
+                  </AnimatePresence>
+                </button>
+              </div>
+            </div>
+          </div>
           <input
             className="ui-input"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={6}
             placeholder="Enter the 6-digit code to confirm"
             value={code}
             onChange={(e) => setCode(e.target.value)}
@@ -1445,7 +1565,13 @@ function TwoFactorSection({ user, setUser }) {
             <button
               type="button"
               className="text-xs text-ink/70 hover:text-ink"
-              onClick={() => { setSetup(null); setCode(""); setError(""); }}
+              onClick={() => {
+                setSetup(null);
+                setQrDataUrl(null);
+                setSecretCopied(false);
+                setCode("");
+                setError("");
+              }}
             >
               Cancel
             </button>
@@ -1607,8 +1733,8 @@ function AppLockSection({ userId }) {
           <p className="text-sm font-medium">{appLock.isEnabled ? "On" : "Off"}</p>
           <p className="text-xs text-ink/70 mt-1 max-w-md">
             {appLock.isEnabled
-              ? "A PIN is required to open Reflect on this device after the tab has been closed."
-              : "Require a PIN before Reflect opens on this device -- a quick-glance deterrent, separate from your account password."}
+              ? "A PIN is required to open Equoria on this device after the tab has been closed."
+              : "Require a PIN before Equoria opens on this device -- a quick-glance deterrent, separate from your account password."}
           </p>
         </div>
         {!appLock.isEnabled && mode !== "set" && (
@@ -1641,7 +1767,7 @@ function AppLockSection({ userId }) {
       </div>
 
       {error && (
-        <p role="alert" className="text-xs text-red-300 mt-2">
+        <p role="alert" className="text-xs text-danger mt-2">
           {error}
         </p>
       )}
@@ -1843,7 +1969,7 @@ function ChangePasswordSection() {
         autoComplete="new-password"
       />
       <p className="text-xs text-ink/50">At least 8 characters, with an uppercase letter, a lowercase letter, and a number.</p>
-      {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
+      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
       <button
         type="submit"
         disabled={busy || !currentPassword || !newPasswordsMatch}
@@ -1940,7 +2066,7 @@ function DangerZoneSection() {
             onChange={(e) => setEmailConfirm(e.target.value)}
             required
           />
-          {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
+          {error && <p role="alert" className="text-xs text-danger">{error}</p>}
           <div className="flex gap-2">
             <button
               type="submit"

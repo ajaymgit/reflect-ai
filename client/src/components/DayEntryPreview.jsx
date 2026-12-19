@@ -44,6 +44,22 @@ export default function DayEntryPreview({ date }) {
         <>
           <p className="text-sm text-ink/85 mt-1">{state.entry.title || "Untitled entry"}</p>
           <p className="text-xs text-ink/70 mt-1 line-clamp-3">{state.entry.content}</p>
+          {state.entry.media?.length > 0 && (
+            <div className="flex items-center gap-1.5 mt-2 overflow-x-auto py-1">
+              {state.entry.media.slice(0, 4).map((m, i) => (
+                <div key={i} className="h-10 w-10 rounded-lg overflow-hidden bg-ink/10 shrink-0 border border-ink/10">
+                  {m.type === "video" ? (
+                    <video src={m.url} className="h-full w-full object-cover" />
+                  ) : (
+                    <img src={m.url} alt="" className="h-full w-full object-cover" />
+                  )}
+                </div>
+              ))}
+              <span className="text-[10px] text-ink/50 ml-1">
+                {state.entry.media.length} {state.entry.media.length === 1 ? "media" : "media"}
+              </span>
+            </div>
+          )}
         </>
       )}
       {!state.loading && !state.entry && <p className="text-sm text-ink/60 mt-1">No entry found for that day.</p>}

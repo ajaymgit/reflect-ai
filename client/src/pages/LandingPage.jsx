@@ -173,8 +173,8 @@ export default function LandingPage() {
           <Link to="/welcome" className="flex items-center gap-2.5 hover:opacity-90 transition">
             <span className="h-2 w-2 rounded-full shrink-0 bg-accent-ember" />
             <div>
-              <p className="text-lg font-semibold leading-none font-display">Reflect</p>
-              <p className="ui-kicker text-ink-faint mt-0.5 text-[9px]">Equoria</p>
+              <p className="text-lg font-semibold leading-none font-display">Equoria</p>
+              <p className="ui-kicker text-ink-faint mt-0.5 text-[9px]">ReflectAI</p>
             </div>
           </Link>
           <div className="flex items-center gap-2">

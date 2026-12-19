@@ -5,6 +5,7 @@ import { apiFetch as sharedApiFetch, describeError } from "../api";
 import { MOODS, MOOD_LABELS, moodDotStyle } from "../utils/moodColors";
 import usePrefersReducedMotion from "../hooks/usePrefersReducedMotion";
 import useDialogA11y from "../hooks/useDialogA11y";
+import MediaAttachments from "./MediaAttachments";
 
 // How long a delete stays undoable before it actually hits the server, in
 // seconds -- see the pendingDelete state machine below.
@@ -154,6 +155,7 @@ export default function EntryModal({ entry, onClose, onUpdated, onDeleted }) {
       content: current.content || "",
       mood: current.mood,
       tags: (current.tags || []).join(", "),
+      media: Array.isArray(current.media) ? [...current.media] : [],
     });
     setEditing(true);
   }
@@ -183,6 +185,7 @@ export default function EntryModal({ entry, onClose, onUpdated, onDeleted }) {
           content: trimmedContent,
           mood: draft.mood,
           tags,
+          media: draft.media || [],
         }),
       });
       setCurrent(updated);
@@ -248,7 +251,7 @@ export default function EntryModal({ entry, onClose, onUpdated, onDeleted }) {
                   onClick={startDelete}
                   aria-label="Delete entry"
                   title="Delete entry"
-                  className="p-1.5 rounded-lg hover:bg-red-500/10 text-ink/70 hover:text-red-300 transition"
+                  className="p-1.5 rounded-lg hover:bg-[rgb(var(--danger)/0.12)] text-ink/70 hover:text-[rgb(var(--danger))] transition"
                 >
                   <Trash2 size={16} />
                 </button>
@@ -265,10 +268,10 @@ export default function EntryModal({ entry, onClose, onUpdated, onDeleted }) {
           </div>
         </div>
 
-        {error && <p role="alert" className="text-xs text-red-300 mt-3">{error}</p>}
+        {error && <p role="alert" className="text-xs text-danger mt-3">{error}</p>}
 
         {pendingDelete ? (
-          <div className="mt-4 flex items-center justify-between gap-4 rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-3.5">
+          <div className="mt-4 flex items-center justify-between gap-4 rounded-xl border border-[rgb(var(--danger)/0.35)] bg-[rgb(var(--danger)/0.1)] px-4 py-3.5">
             <p className="text-sm text-ink/85">
               Deleting this entry in <span className="ui-mono">{secondsLeft}</span>
               {secondsLeft === 1 ? " second" : " seconds"}...
@@ -319,6 +322,11 @@ export default function EntryModal({ entry, onClose, onUpdated, onDeleted }) {
               placeholder="tags (comma separated)"
               className="w-full px-3 py-2 rounded-lg border border-ink/15 bg-ink/5 text-sm focus:outline-none focus:ring-2 focus:ring-signal/40"
             />
+            <MediaAttachments
+              media={draft.media || []}
+              onChange={(m) => setDraft((d) => ({ ...d, media: m }))}
+              isEditable={true}
+            />
             <div className="flex items-center gap-2 pt-1">
               <button
                 type="button"
@@ -345,6 +353,11 @@ export default function EntryModal({ entry, onClose, onUpdated, onDeleted }) {
         ) : (
           <>
             <p className="text-sm text-ink/85 whitespace-pre-wrap leading-relaxed mt-4">{current.content}</p>
+            <MediaAttachments
+              media={current.media || []}
+              isEditable={false}
+              className="mt-4"
+            />
             {current.tags?.length > 0 && (
               <div className="flex flex-wrap gap-1.5 pt-4 mt-4 border-t border-ink/10">
                 {current.tags.map((t) => (

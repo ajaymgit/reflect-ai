@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { Bar, BarChart, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowRight, HelpCircle, Repeat, HeartPulse, PartyPopper, TrendingUp, TrendingDown, Minus } from "lucide-react";
+import { ArrowRight, HelpCircle, Repeat, HeartPulse, PartyPopper, TrendingUp, TrendingDown, Minus, MessageSquare, Sparkles, ShieldCheck, Moon, Footprints, Flame, Heart, FileText, Activity, Zap, Calendar, Award, Clock } from "lucide-react";
 import { apiFetch } from "../api";
 import { isoDay } from "../utils/date";
 import DayEntryPreview from "../components/DayEntryPreview";
@@ -49,7 +49,7 @@ const MOOD_TREND_META = {
   improving: { label: "Improving", Icon: TrendingUp, className: "text-signal" },
   declining: { label: "Declining", Icon: TrendingDown, className: "text-ember" },
   steady: { label: "Steady", Icon: Minus, className: "text-ink/60" },
-  insufficient: { label: "Not enough data yet", Icon: Minus, className: "text-ink/40" },
+  insufficient: { label: "Not enough data yet", Icon: Minus, className: "text-ink/55" },
 };
 
 const HEATMAP_DAYS = 182;
@@ -135,10 +135,31 @@ export default function RetrospectPage() {
   // below it. Flattened into one equal-weight list so every question gets
   // the same card treatment and its own "Continue" action -- "source"
   // just changes the icon tint, not the size or prominence.
+  const parsedLoops = useMemo(() => {
+    const raw = data?.behavioralLoops || [];
+    return raw.map((item) => {
+      const parts = String(item || "")
+        .split(/->|→/)
+        .map((p) => p.trim())
+        .filter(Boolean);
+      return parts.length >= 2 ? parts : [item];
+    });
+  }, [data?.behavioralLoops]);
+
   const reflectionQuestions = useMemo(() => {
     const list = [];
     if (data?.socraticQuestion) list.push({ text: data.socraticQuestion, source: "ai" });
-    for (const q of data?.reflectivePrompts || []) list.push({ text: q, source: "pattern" });
+    for (const q of data?.reflectivePrompts || []) {
+      if (typeof q === "string") {
+        if (!q.toLowerCase().includes('"asleep"')) {
+          list.push({ text: q, source: "pattern" });
+        }
+      } else if (q && typeof q === "object" && q.text) {
+        if (!q.text.toLowerCase().includes('"asleep"')) {
+          list.push(q);
+        }
+      }
+    }
     if (!list.length) list.push({ text: "What pattern feels most meaningful to reflect on next?", source: "ai" });
     return list;
   }, [data?.socraticQuestion, data?.reflectivePrompts]);
@@ -282,6 +303,299 @@ export default function RetrospectPage() {
             </div>
           </div>
         </motion.div>
+
+        {/* Dual Emotional Insight Grid: Stability & Resilience */}
+        <motion.div variants={iVariants} className="grid md:grid-cols-2 gap-4">
+          {/* Emotional Stability & Volatility Index */}
+          {data?.moodStability && (
+            <div className="ui-card rounded-2xl p-5 border-signal/25 flex flex-col justify-between">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="h-6 w-6 rounded-full bg-signal/15 border border-signal/30 flex items-center justify-center text-signal">
+                    <ShieldCheck size={14} />
+                  </span>
+                  <p className="ui-kicker">Emotional Stability Index</p>
+                  <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-signal/15 text-signal font-semibold border border-signal/25">
+                    {data.moodStability.tier}
+                  </span>
+                </div>
+                <p className="text-sm text-ink/80 pt-1 leading-relaxed font-serif">
+                  {data.moodStability.description}
+                </p>
+              </div>
+              <div className="mt-4 bg-ink/5 p-3 rounded-xl border border-ink/10 flex items-center justify-between gap-3">
+                <div>
+                  <p className="ui-hero-number text-2xl text-signal font-bold leading-none">
+                    {data.moodStability.score}%
+                  </p>
+                  <p className="ui-kicker text-[10px] uppercase font-semibold text-ink/60 mt-1">
+                    Consistency Score
+                  </p>
+                </div>
+                <div className="w-32 bg-ink/10 h-2 rounded-full overflow-hidden">
+                  <div
+                    className="bg-signal h-full rounded-full transition-all duration-500"
+                    style={{ width: `${data.moodStability.score}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Emotional Resilience & Recovery Speed */}
+          {data?.resilience && (
+            <div className="ui-card rounded-2xl p-5 border-signal/25 flex flex-col justify-between">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="h-6 w-6 rounded-full bg-signal/15 border border-signal/30 flex items-center justify-center text-signal">
+                    <Zap size={14} />
+                  </span>
+                  <p className="ui-kicker">Emotional Resilience & Rebound</p>
+                  <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-signal/15 text-signal font-semibold border border-signal/25">
+                    {data.resilience.tier}
+                  </span>
+                </div>
+                <p className="text-sm text-ink/80 pt-1 leading-relaxed font-serif">
+                  {data.resilience.description}
+                </p>
+              </div>
+              <div className="mt-4 bg-ink/5 p-3 rounded-xl border border-ink/10 flex items-center justify-between gap-3">
+                <div>
+                  <p className="ui-hero-number text-2xl text-signal font-bold leading-none">
+                    ~{data.resilience.bounceBackDays} <span className="text-sm font-normal text-ink/60">{data.resilience.bounceBackDays === 1 ? "day" : "days"}</span>
+                  </p>
+                  <p className="ui-kicker text-[10px] uppercase font-semibold text-ink/60 mt-1">
+                    Average Bounce-Back Speed
+                  </p>
+                </div>
+                <div className="w-32 bg-ink/10 h-2 rounded-full overflow-hidden">
+                  <div
+                    className="bg-signal h-full rounded-full transition-all duration-500"
+                    style={{ width: `${data.resilience.score}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+        </motion.div>
+
+        {/* Mind-Body Energy & Health Dynamics */}
+        {data?.mindBodyMetrics && (
+          <motion.div variants={iVariants} className="space-y-3">
+            <div className="flex items-center justify-between">
+              <p className="ui-kicker">Mind-body correlation metrics</p>
+              <span className="text-xs text-ink/50">
+                {data.mindBodyMetrics.pairedDaysCount > 0
+                  ? `${data.mindBodyMetrics.pairedDaysCount} paired days logged`
+                  : "Wearable + Mood insights"}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="ui-card rounded-2xl p-4 space-y-1.5 border border-ink/10">
+                <div className="flex items-center gap-2 text-ink/60">
+                  <Moon size={15} className="text-signal" />
+                  <p className="text-xs font-medium">Sleep vs Mood</p>
+                </div>
+                <p className="ui-hero-number text-xl font-bold mt-1 text-ink/90">
+                  {data.mindBodyMetrics.sleepGoodMood}h
+                  <span className="text-xs font-normal text-ink/50 ml-1">on good days</span>
+                </p>
+                <p className="text-[11px] text-ink/60">
+                  vs {data.mindBodyMetrics.sleepLowMood}h on stressful days
+                </p>
+              </div>
+
+              <div className="ui-card rounded-2xl p-4 space-y-1.5 border border-ink/10">
+                <div className="flex items-center gap-2 text-ink/60">
+                  <Footprints size={15} className="text-success" />
+                  <p className="text-xs font-medium">Daily Movement</p>
+                </div>
+                <p className="ui-hero-number text-xl font-bold mt-1 text-ink/90">
+                  {data.mindBodyMetrics.avgSteps.toLocaleString()}
+                  <span className="text-xs font-normal text-ink/50 ml-1">avg steps</span>
+                </p>
+                <p className="text-[11px] text-ink/60">
+                  {data.mindBodyMetrics.avgSteps >= 7000 ? "Active baseline" : "Moderate daily movement"}
+                </p>
+              </div>
+
+              <div className="ui-card rounded-2xl p-4 space-y-1.5 border border-ink/10">
+                <div className="flex items-center gap-2 text-ink/60">
+                  <Flame size={15} className="text-ember" />
+                  <p className="text-xs font-medium">Stress Rating</p>
+                </div>
+                <p className="ui-hero-number text-xl font-bold mt-1 text-ink/90">
+                  {data.mindBodyMetrics.avgStressScore}
+                  <span className="text-xs font-normal text-ink/50 ml-1">/ 100</span>
+                </p>
+                <p className="text-[11px] text-ink/60">
+                  {data.mindBodyMetrics.avgStressScore < 50 ? "Low daytime strain" : "Moderate daytime strain"}
+                </p>
+              </div>
+
+              <div className="ui-card rounded-2xl p-4 space-y-1.5 border border-ink/10">
+                <div className="flex items-center gap-2 text-ink/60">
+                  <Heart size={15} className="text-danger" />
+                  <p className="text-xs font-medium">Resting Heart Rate</p>
+                </div>
+                <p className="ui-hero-number text-xl font-bold mt-1 text-ink/90">
+                  {data.mindBodyMetrics.avgRestingHeartRate}
+                  <span className="text-xs font-normal text-ink/50 ml-1">bpm</span>
+                </p>
+                <p className="text-[11px] text-ink/60">Normal recovery zone</p>
+              </div>
+            </div>
+
+            {/* Direct Sleep-Mood Sensitivity Comparison Strip */}
+            {data?.sleepImpact && (
+              <div className="ui-card rounded-2xl p-3.5 border border-ink/10 bg-ink/[0.02] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2.5">
+                  <span className="h-7 w-7 rounded-lg bg-signal/12 text-signal flex items-center justify-center shrink-0">
+                    <Activity size={14} />
+                  </span>
+                  <div>
+                    <p className="font-semibold text-ink/90">Sleep & Emotional Sensitivity Spectrum</p>
+                    <p className="text-ink/60 text-[11px]">Direct cause-and-effect correlation across your tracked sleep hours</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
+                  <div className="px-2.5 py-1 rounded-lg bg-signal/10 border border-signal/20 text-ink/90 flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full bg-signal" />
+                    <span>7h+ Sleep: <strong>{scoreToLabel(data.sleepImpact.optimalMood)}</strong></span>
+                  </div>
+                  <div className="px-2.5 py-1 rounded-lg bg-ember/10 border border-ember/20 text-ink/90 flex items-center gap-1.5">
+                    <span className="h-2 w-2 rounded-full bg-ember" />
+                    <span>&lt;7h Sleep: <strong>{scoreToLabel(data.sleepImpact.deficitMood)}</strong></span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </motion.div>
+        )}
+
+        {/* Reflection Depth & Journal Cadence */}
+        <motion.div variants={iVariants} className="grid sm:grid-cols-2 gap-4">
+          {/* Writing Volume & Reflection Depth */}
+          {data?.writingVolume && (
+            <div className="ui-card rounded-2xl p-4 flex flex-col justify-between border border-ink/10">
+              <div>
+                <p className="ui-kicker">Writing volume & depth</p>
+                <div className="grid grid-cols-2 gap-3 mt-3">
+                  <div>
+                    <p className="ui-hero-number text-xl font-bold">{data.writingVolume.totalWords.toLocaleString()}</p>
+                    <p className="text-[11px] text-ink/60 mt-0.5">Total words written</p>
+                  </div>
+                  <div>
+                    <p className="ui-hero-number text-xl font-bold">{data.writingVolume.avgWordsPerEntry}</p>
+                    <p className="text-[11px] text-ink/60 mt-0.5">Avg words per entry</p>
+                  </div>
+                </div>
+              </div>
+              {data.writingVolume.deepestEntry && (
+                <div className="mt-3 pt-3 border-t border-ink/10">
+                  <p className="text-xs text-ink/80 font-medium truncate">
+                    "{data.writingVolume.deepestEntry.title}" ({data.writingVolume.deepestEntry.wordCount} words)
+                  </p>
+                  <p className="text-[11px] text-ink/50 mt-0.5">
+                    Deepest reflection on {new Date(data.writingVolume.deepestEntry.date).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Journal Cadence & Consistency */}
+          {data?.journalCadence && (
+            <div className="ui-card rounded-2xl p-4 flex flex-col justify-between border border-ink/10">
+              <div>
+                <div className="flex items-center justify-between">
+                  <p className="ui-kicker">Reflection Cadence</p>
+                  <span className="text-[11px] px-2 py-0.5 rounded-md bg-signal/15 text-signal font-medium">
+                    {data.journalCadence.cadenceTitle}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-3 mt-3">
+                  <div>
+                    <p className="ui-hero-number text-xl font-bold">
+                      {data.journalCadence.activeDaysPast30} <span className="text-xs font-normal text-ink/50">/ 30 days</span>
+                    </p>
+                    <p className="text-[11px] text-ink/60 mt-0.5">{data.journalCadence.consistencyRate}% active consistency</p>
+                  </div>
+                  <div>
+                    <p className="ui-hero-number text-xl font-bold">
+                      {data.journalCadence.currentStreak} <span className="text-xs font-normal text-ink/50">day streak</span>
+                    </p>
+                    <p className="text-[11px] text-ink/60 mt-0.5">Best streak: {data.journalCadence.longestStreak} days</p>
+                  </div>
+                </div>
+              </div>
+              <div className="mt-3 pt-3 border-t border-ink/10">
+                <div className="w-full bg-ink/10 h-1.5 rounded-full overflow-hidden">
+                  <div
+                    className="bg-signal h-full rounded-full transition-all duration-500"
+                    style={{ width: `${data.journalCadence.consistencyRate}%` }}
+                  />
+                </div>
+                <p className="text-[11px] text-ink/50 mt-1">Consistency rate across past 30 days</p>
+              </div>
+            </div>
+          )}
+        </motion.div>
+
+        {/* Topics & Flags Explorer -- Interactive Deep Dive */}
+        {(data?.recurringThemes?.length > 0 || data?.chatFlags?.length > 0) && (
+          <motion.div variants={iVariants} className="ui-card rounded-2xl p-4 space-y-3">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div>
+                <p className="ui-kicker">Interactive Topic Landscape</p>
+                <h4 className="text-sm font-medium text-ink/90 mt-0.5">Explored life themes & conversational threads</h4>
+              </div>
+              <span className="text-xs text-ink/50">
+                Click any topic to explore with ReflectAI
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-2 pt-1">
+              {data?.chatFlags?.map((flag, idx) => (
+                <button
+                  key={`chat-${idx}`}
+                  type="button"
+                  onClick={() =>
+                    navigate("/chat", {
+                      state: { prefill: `Let's explore what triggers "${flag}" and how it affects my mood.` },
+                    })
+                  }
+                  className="px-3 py-1.5 rounded-xl bg-signal/12 hover:bg-signal/20 active:scale-95 border border-signal/25 text-xs font-medium text-signal flex items-center gap-1.5 shadow-sm transition group"
+                  title="Click to talk about this in Chat"
+                >
+                  <MessageSquare size={12} />
+                  <span>{flag}</span>
+                  <span className="text-[10px] text-signal/75 font-mono">chat</span>
+                  <ArrowRight size={11} className="opacity-0 group-hover:opacity-100 transition-opacity" />
+                </button>
+              ))}
+              {data?.themeFrequency?.map(({ theme, count }, idx) => (
+                <button
+                  key={`theme-${idx}`}
+                  type="button"
+                  onClick={() =>
+                    navigate("/chat", {
+                      state: {
+                        prefill: `Let's reflect on the recurring theme of "${theme.replace(/_/g, " ")}" from my entries.`,
+                      },
+                    })
+                  }
+                  className="px-3 py-1.5 rounded-xl bg-ink/5 hover:bg-ink/10 active:scale-95 border border-ink/10 text-xs font-medium text-ink/80 flex items-center gap-1.5 shadow-sm transition group"
+                  title="Click to explore this theme in Chat"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-signal" />
+                  <span>{theme.replace(/_/g, " ")}</span>
+                  <span className="text-[10px] text-ink/55 font-mono">×{count}</span>
+                  <ArrowRight size={11} className="opacity-0 group-hover:opacity-100 transition-opacity" />
+                </button>
+              ))}
+            </div>
+          </motion.div>
+        )}
 
         {/* Mood heatmap -- "Year in Pixels"-style calendar of every day's
             mood, the single richest visual on this page. Backed by
@@ -517,62 +831,201 @@ export default function RetrospectPage() {
             the app's two existing accents rather than inventing new colors:
             signal for the two observational facets, ember (reserved for
             emphasis app-wide) for the one with the actual call to action. */}
-        <motion.div variants={iVariants} className="grid sm:grid-cols-2 gap-4">
-          <div className="ui-card rounded-2xl p-4">
-            <div className="flex items-center gap-2.5">
-              <span className="h-9 w-9 rounded-full bg-signal/15 border border-signal/30 flex items-center justify-center shrink-0">
-                <Repeat size={16} className="text-signal" />
-              </span>
-              <p className="ui-kicker">Behavioral loops</p>
+        {/* Behavioral Loops & Habit Dynamics -- Full Flow & Data Presentation */}
+        <motion.div variants={iVariants} className="space-y-4">
+          <div className="ui-card rounded-2xl p-5 border border-ink/10 space-y-4">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div className="flex items-center gap-3">
+                <span className="h-10 w-10 rounded-xl bg-signal/15 border border-signal/30 flex items-center justify-center text-signal shadow-sm">
+                  <Repeat size={18} />
+                </span>
+                <div>
+                  <p className="ui-kicker">Habit & behavioral dynamics</p>
+                  <h3 className="text-base font-semibold text-ink/90 mt-0.5">Identified Trigger-to-Outcome Cycles</h3>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs px-2.5 py-1 rounded-full bg-signal/15 text-signal font-medium border border-signal/25">
+                  {parsedLoops.length} {parsedLoops.length === 1 ? "cycle" : "cycles"} mapped
+                </span>
+                <span className="text-xs text-ink/50 hidden sm:inline">
+                  Continuous pattern detection
+                </span>
+              </div>
             </div>
-            <p className="text-sm text-ink/80 mt-3">
-              {(data?.behavioralLoops || []).join(" • ") || "Not enough entries yet to detect a loop."}
+
+            <p className="text-xs text-ink/70 leading-relaxed max-w-3xl font-serif">
+              These loops map repeated sequences detected across your written thoughts—tracking what prompts a stress or emotional state, the coping action taken, and the resulting shift in mental clarity.
             </p>
-          </div>
-          <div className="ui-card rounded-2xl p-4">
-            <div className="flex items-center gap-2.5">
-              <span className="h-9 w-9 rounded-full bg-signal/15 border border-signal/30 flex items-center justify-center shrink-0">
-                <HeartPulse size={16} className="text-signal" />
-              </span>
-              <p className="ui-kicker">Health correlation</p>
+
+            <div className="space-y-3.5 pt-1">
+              {parsedLoops.length ? (
+                parsedLoops.map((steps, idx) => {
+                  const triggerText = steps[0] || "Identified trigger";
+                  const actionText = steps[1] || (steps.length > 2 ? steps[1] : "Reflective processing");
+                  const outcomeText = steps[steps.length - 1] || "Emotional shift";
+                  return (
+                    <div
+                      key={idx}
+                      className="p-4 rounded-xl bg-ink/[0.02] border border-ink/10 hover:border-signal/30 transition shadow-sm space-y-3"
+                    >
+                      <div className="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-ink/5">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-ink/50 px-2 py-0.5 rounded bg-ink/5">
+                            Pattern #{idx + 1}
+                          </span>
+                          <span className="text-xs text-ink/70 font-medium">
+                            {idx === 0 ? "Primary Coping Sequence" : idx === 1 ? "Relational / Work Loop" : "Adaptive Cycle"}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            navigate("/chat", {
+                              state: {
+                                prefill: `Let's break down this behavioral loop from my reflections: When "${triggerText}" happens, I tend to respond by "${actionText}", leading to "${outcomeText}". How can I reinforce or navigate this better?`,
+                              },
+                            })
+                          }
+                          className="text-xs px-2.5 py-1 rounded-lg bg-signal/12 hover:bg-signal/20 text-signal font-medium border border-signal/25 inline-flex items-center gap-1.5 transition"
+                          title="Click to reflect on this cycle in Chat"
+                        >
+                          <MessageSquare size={12} />
+                          <span>Reflect on this loop</span>
+                          <ArrowRight size={11} />
+                        </button>
+                      </div>
+
+                      {/* 3-Step Visual Flow Diagram */}
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-stretch relative">
+                        {/* Step 1: Trigger */}
+                        <div className="p-3 rounded-xl bg-ember/10 border border-ember/25 flex flex-col justify-between">
+                          <div className="flex items-center gap-2 mb-1.5">
+                            <span className="h-6 w-6 rounded-md bg-ember/15 text-ember flex items-center justify-center shrink-0">
+                              <Flame size={13} />
+                            </span>
+                            <span className="text-[10px] uppercase font-bold tracking-wider text-ember font-mono">
+                              1. Trigger & Cue
+                            </span>
+                          </div>
+                          <p className="text-xs font-medium text-ink/90 leading-snug">
+                            {triggerText}
+                          </p>
+                          <p className="text-[10px] text-ink/50 mt-2 font-mono">Initial emotional/context cue</p>
+                        </div>
+
+                        {/* Step 2: Behavior / Response */}
+                        <div className="p-3 rounded-xl bg-signal/10 border border-signal/25 flex flex-col justify-between">
+                          <div className="flex items-center gap-2 mb-1.5">
+                            <span className="h-6 w-6 rounded-md bg-signal/15 text-signal flex items-center justify-center shrink-0">
+                              <Repeat size={13} />
+                            </span>
+                            <span className="text-[10px] uppercase font-bold tracking-wider text-signal font-mono">
+                              2. Action & Routine
+                            </span>
+                          </div>
+                          <p className="text-xs font-medium text-ink/90 leading-snug">
+                            {actionText}
+                          </p>
+                          <p className="text-[10px] text-ink/50 mt-2 font-mono">Active response or coping step</p>
+                        </div>
+
+                        {/* Step 3: Outcome / Resolution */}
+                        <div className="p-3 rounded-xl bg-[rgb(var(--success)/0.08)] border border-[rgb(var(--success)/0.25)] flex flex-col justify-between">
+                          <div className="flex items-center gap-2 mb-1.5">
+                            <span className="h-6 w-6 rounded-md bg-[rgb(var(--success)/0.15)] text-success flex items-center justify-center shrink-0">
+                              <Sparkles size={13} />
+                            </span>
+                            <span className="text-[10px] uppercase font-bold tracking-wider text-success font-mono">
+                              3. Shift & Outcome
+                            </span>
+                          </div>
+                          <p className="text-xs font-medium text-ink/90 leading-snug">
+                            {outcomeText}
+                          </p>
+                          <p className="text-[10px] text-ink/50 mt-2 font-mono">Resulting clarity or relief</p>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="p-6 rounded-xl bg-ink/[0.02] border border-ink/10 text-center">
+                  <Repeat size={24} className="text-ink/30 mx-auto mb-2" />
+                  <p className="text-sm text-ink/70">Not enough entries yet to detect a behavioral loop.</p>
+                  <p className="text-xs text-ink/50 mt-1">Keep writing daily reflections to uncover trigger-response patterns.</p>
+                </div>
+              )}
             </div>
-            <p className="text-sm text-ink/80 mt-3">{data?.healthCorrelation || "No correlation data yet."}</p>
+          </div>
+
+          {/* Health Correlation Card */}
+          <div className="ui-card rounded-2xl p-5 border border-ink/10">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-2.5">
+                <span className="h-9 w-9 rounded-xl bg-signal/15 border border-signal/30 flex items-center justify-center shrink-0">
+                  <HeartPulse size={16} className="text-signal" />
+                </span>
+                <div>
+                  <p className="ui-kicker">Mind-body interplay</p>
+                  <h4 className="text-sm font-semibold text-ink/90">Physical Health & Emotional Interconnection</h4>
+                </div>
+              </div>
+              <span className="text-xs text-ink/50">Cross-pillar correlation</span>
+            </div>
+            <p className="text-sm text-ink/80 mt-3 leading-relaxed font-serif">
+              {data?.healthCorrelation || "Keep syncing your daily sleep, movement, and reflections to reveal mind-body connections."}
+            </p>
           </div>
         </motion.div>
 
-        {/* Previously one lead AI question (socraticQuestion) with a
-            visually smaller, secondary list of computed ones tucked below
-            it. Flattened into one set of equal-weight cards -- every
-            question gets the same size and its own "Continue" button;
-            "source" only changes the icon tint (ember for the AI-generated
-            one, signal for the ones templated from a real computed pattern
-            -- see reflectivePrompts in server/src/modules/retrospect/
-            routes.js), not which one looks more important. */}
-        <motion.div variants={iVariants}>
-          <p className="ui-kicker mb-2">Reflect further</p>
+        {/* Reflect further section with distinct cards for Chat Flags, Patterns, and Journal Entries */}
+        <motion.div variants={iVariants} className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <p className="ui-kicker">Reflect further</p>
+            {data?.chatFlags?.length > 0 && (
+              <span className="text-[11px] px-2 py-0.5 rounded-full bg-signal/12 text-signal font-medium border border-signal/25 flex items-center gap-1">
+                <MessageSquare size={11} />
+                {data.chatFlags.length} chat topic{data.chatFlags.length > 1 ? "s" : ""} active
+              </span>
+            )}
+          </div>
           <div className="grid sm:grid-cols-2 gap-4">
-            {reflectionQuestions.map((q, i) => (
-              <div key={i} className="ui-card rounded-2xl p-4 flex flex-col">
-                <div className="flex items-center gap-2.5">
-                  <span
-                    className={`h-9 w-9 rounded-full flex items-center justify-center shrink-0 border ${
-                      q.source === "ai" ? "bg-ember/15 border-ember/30" : "bg-signal/15 border-signal/30"
-                    }`}
+            {reflectionQuestions.map((q, i) => {
+              const isChat = q.source === "chat";
+              const isAi = q.source === "ai";
+              return (
+                <div key={i} className="ui-card rounded-2xl p-4 flex flex-col justify-between">
+                  <div>
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className={`h-9 w-9 rounded-full flex items-center justify-center shrink-0 border ${
+                          isChat
+                            ? "bg-signal/15 border-signal/30 text-signal"
+                            : isAi
+                              ? "bg-ember/15 border-ember/30 text-ember"
+                              : "bg-signal/15 border-signal/30 text-signal"
+                        }`}
+                      >
+                        {isChat ? <MessageSquare size={16} /> : isAi ? <HelpCircle size={16} /> : <TrendingUp size={16} />}
+                      </span>
+                      <p className="ui-kicker">
+                        {isChat ? "Flagged in recent chat" : isAi ? "From your recent entries" : "From an emotional pattern"}
+                      </p>
+                    </div>
+                    <p className="text-ink/90 mt-3 flex-1 text-sm leading-relaxed">{q.text}</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="mt-4 px-4 py-2 min-h-11 self-start text-xs font-medium rounded-xl flex items-center gap-1.5 transition ui-button-primary"
+                    onClick={() => navigate("/chat", { state: { prefill: q.text } })}
                   >
-                    <HelpCircle size={16} className={q.source === "ai" ? "text-ember" : "text-signal"} />
-                  </span>
-                  <p className="ui-kicker">{q.source === "ai" ? "From your recent entries" : "From a pattern"}</p>
+                    {isChat ? "Explore in chat" : "Continue reflection"}
+                    <ArrowRight size={13} />
+                  </button>
                 </div>
-                <p className="text-ink/90 mt-3 flex-1">{q.text}</p>
-                <button
-                  type="button"
-                  className="mt-3 px-4 py-2 min-h-11 ui-button-primary self-start"
-                  onClick={() => navigate("/chat", { state: { prefill: q.text } })}
-                >
-                  Continue reflection
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </motion.div>
 

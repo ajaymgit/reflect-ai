@@ -313,7 +313,7 @@ function QuickLogHealthForm({ onSaved }) {
       {status && (
         <p
           role={status === "Saved" ? "status" : "alert"}
-          className={`text-xs ${status === "Saved" ? "text-ember-soft" : "text-red-300"}`}
+          className={`text-xs ${status === "Saved" ? "text-success" : "text-danger"}`}
         >
           {status}
         </p>

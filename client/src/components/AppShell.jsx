@@ -1,9 +1,10 @@
-import { Flame, Home, MessageCircle, PenSquare, Settings, HeartPulse, LineChart, PartyPopper, MoreHorizontal } from "lucide-react";
+import { Flame, Home, MessageCircle, PenSquare, Search, Settings, HeartPulse, LineChart, PartyPopper, MoreHorizontal } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
 import { motion } from "framer-motion";
 import { apiFetch } from "../api";
 import { useAuth } from "../context/AuthContext";
+import CommandPalette from "./CommandPalette";
 import Onboarding from "./Onboarding";
 import usePrefersReducedMotion from "../hooks/usePrefersReducedMotion";
 import { applyStoredTheme } from "../utils/theme";
@@ -86,6 +87,18 @@ export default function AppShell() {
   const [streak, setStreak] = useState(0);
   const { user } = useAuth();
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+
+  useEffect(() => {
+    function onKeyDown(e) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
   // A ready time capsule was previously only ever visible via Dashboard's
   // banner -- silent from every other page, so someone who lands straight
   // on Chat or Retrospect (a bookmark, a habit) could have a letter waiting
@@ -167,13 +180,26 @@ export default function AppShell() {
         {/* Real wordmark presence: bigger serif "Reflect", small gold accent
             mark standing in for a logo, "Equoria" demoted to a quiet mono
             sub-label underneath instead of leading. */}
-        <Link to="/dashboard" className="flex items-center gap-2.5 px-2 mb-8 hover:opacity-90 transition">
+        <Link to="/dashboard" className="flex items-center gap-2.5 px-2 mb-5 hover:opacity-90 transition">
           <span className="h-2 w-2 rounded-full shrink-0 bg-accent-ember" />
           <div>
-            <p className="text-xl font-semibold leading-none font-display">Reflect</p>
-            <p className="ui-kicker text-ink-faint mt-1">Equoria</p>
+            <p className="text-xl font-semibold leading-none font-display">Equoria</p>
+            <p className="ui-kicker text-ink-faint mt-1">ReflectAI</p>
           </div>
         </Link>
+        <button
+          type="button"
+          onClick={() => setPaletteOpen(true)}
+          className="mb-6 w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-ink/10 bg-ink/[0.03] hover:bg-ink/[0.07] text-xs text-ink-muted hover:text-ink transition"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Search size={13} className="text-ink-faint" />
+            Quick jump
+          </span>
+          <kbd className="ui-mono text-[10px] px-1.5 py-0.5 rounded bg-ink/5 border border-ink/10 text-ink/55">
+            ⌘K
+          </kbd>
+        </button>
         <nav className="flex-1 space-y-6">
           {navGroups.map((group, i) => (
             <div key={group.label || `group-${i}`}>
@@ -229,11 +255,21 @@ export default function AppShell() {
 
       <div className="flex-1 min-w-0">
         <header className="sticky top-0 z-40 border-b border-ink/10 bg-paper-raised px-4 md:px-6 py-3 md:hidden">
-          <div className="max-w-7xl mx-auto flex items-center gap-2.5">
-            <span className="h-1.5 w-1.5 rounded-full shrink-0 bg-accent-ember" />
-            <Link to="/dashboard" className="hover:opacity-90 transition">
-              <h1 className="text-base font-semibold font-display">{title}</h1>
-            </Link>
+          <div className="max-w-7xl mx-auto flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5">
+              <span className="h-1.5 w-1.5 rounded-full shrink-0 bg-accent-ember" />
+              <Link to="/dashboard" className="hover:opacity-90 transition">
+                <h1 className="text-base font-semibold font-display">{title}</h1>
+              </Link>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              aria-label="Quick jump"
+              className="p-2 rounded-lg text-ink/65 hover:text-ink hover:bg-ink/10 transition"
+            >
+              <Search size={16} />
+            </button>
           </div>
         </header>
 
@@ -277,6 +313,7 @@ export default function AppShell() {
       </nav>
 
       {showOnboarding && <Onboarding onDone={dismissOnboarding} />}
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
     </div>
   );
 }

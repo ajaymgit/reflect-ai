@@ -52,14 +52,14 @@ export default function ForgotPasswordPage() {
                 onChange={(e) => setEmail(e.target.value)}
                 required
               />
-              {error && <p role="alert" className="text-red-300 text-sm">{error}</p>}
+              {error && <p role="alert" className="text-danger text-sm">{error}</p>}
               <button className="w-full p-3 ui-button-primary" disabled={submitting}>
                 {submitting ? "Sending..." : "Send reset link"}
               </button>
             </>
           )}
           {submitted && (
-            <p role="status" className="text-sm text-ember-soft">
+            <p role="status" className="text-sm text-success">
               {status}
             </p>
           )}

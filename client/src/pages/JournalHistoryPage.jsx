@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BookOpen, Check, ChevronLeft, ChevronRight, Gem, Pencil, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { apiFetch, describeError } from "../api";
+import ConfirmDialog from "../components/ConfirmDialog";
 import EntryModal, { EntryModalById } from "../components/EntryModal";
 import { MOODS as moods, MOOD_LABELS, moodDotStyle } from "../utils/moodColors";
 import usePrefersReducedMotion from "../hooks/usePrefersReducedMotion";
@@ -77,6 +78,7 @@ export default function JournalHistoryView() {
   // actually want to narrow something down.
   const [showFilters, setShowFilters] = useState(false);
   const [showAllTags, setShowAllTags] = useState(false);
+  const [tagToDelete, setTagToDelete] = useState(null);
 
   // Renaming/removing a tag across every entry that has it -- previously the
   // only way to fix a typo'd tag ("wrok" instead of "work") was to open and
@@ -271,7 +273,7 @@ export default function JournalHistoryView() {
             <SlidersHorizontal size={15} />
             Filter
             {activeFilterCount > 0 && (
-              <span className="ui-mono text-[10px] leading-none px-1.5 py-1 rounded-full bg-signal text-ink">
+              <span className="ui-mono text-[10px] leading-none px-1.5 py-1 rounded-full bg-signal text-white">
                 {activeFilterCount}
               </span>
             )}
@@ -311,7 +313,7 @@ export default function JournalHistoryView() {
 
         {searchActive ? (
           <>
-            {searchError && <p role="alert" className="text-sm text-red-300">{searchError}</p>}
+            {searchError && <p role="alert" className="text-sm text-danger">{searchError}</p>}
             {!searchError && searchMode === "unavailable" && (
               <p className="text-xs text-ink/50">
                 Semantic search isn't set up for your entries yet -- run the embedding backfill on the server
@@ -499,13 +501,9 @@ export default function JournalHistoryView() {
                         <button
                           type="button"
                           disabled={renameBusy}
-                          onClick={() => {
-                            if (window.confirm(`Remove the "${tag}" tag from every entry? This can't be undone.`)) {
-                              commitTagRename(tag, "");
-                            }
-                          }}
+                          onClick={() => setTagToDelete(tag)}
                           aria-label="Delete tag"
-                          className="p-1 rounded hover:bg-red-500/10 text-ink/70 hover:text-red-300 disabled:opacity-50"
+                          className="p-1 rounded hover:bg-[rgb(var(--danger)/0.12)] text-ink/70 hover:text-[rgb(var(--danger))] disabled:opacity-50"
                         >
                           <Trash2 size={12} />
                         </button>
@@ -567,7 +565,7 @@ export default function JournalHistoryView() {
                     </button>
                   )}
                 </div>
-                {renameError && <p role="alert" className="text-xs text-red-300 mt-2">{renameError}</p>}
+                {renameError && <p role="alert" className="text-xs text-danger mt-2">{renameError}</p>}
               </div>
             )}
           </div>
@@ -575,7 +573,7 @@ export default function JournalHistoryView() {
         )}
         </AnimatePresence>
 
-        {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+        {error && <p role="alert" className="text-sm text-danger">{error}</p>}
 
         {loading ? (
           <div className="grid sm:grid-cols-2 gap-3">
@@ -621,6 +619,22 @@ export default function JournalHistoryView() {
                 </div>
                 <p className="font-medium text-sm">{entry.title || "Untitled entry"}</p>
                 <p className="text-sm text-ink/70">{truncateAtWord(entry.content, 160)}</p>
+                {entry.media?.length > 0 && (
+                  <div className="flex items-center gap-1.5 pt-1 overflow-x-auto">
+                    {entry.media.slice(0, 3).map((m, mIdx) => (
+                      <div key={mIdx} className="h-8 w-8 rounded-lg overflow-hidden bg-ink/10 shrink-0 border border-ink/10">
+                        {m.type === "video" ? (
+                          <video src={m.url} className="h-full w-full object-cover" />
+                        ) : (
+                          <img src={m.url} alt="" className="h-full w-full object-cover" />
+                        )}
+                      </div>
+                    ))}
+                    <span className="text-[10px] text-ink/50 ml-1">
+                      {entry.media.length} {entry.media.length === 1 ? "media" : "media"}
+                    </span>
+                  </div>
+                )}
                 {entry.tags?.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 pt-1">
                     {entry.tags.map((t) => (
@@ -690,6 +704,21 @@ export default function JournalHistoryView() {
           }}
         />
       )}
+      <ConfirmDialog
+        open={Boolean(tagToDelete)}
+        title={tagToDelete ? `Remove "${tagToDelete}" tag?` : "Remove tag?"}
+        message={tagToDelete ? `Remove the "${tagToDelete}" tag from every entry? This can't be undone.` : ""}
+        confirmLabel="Remove tag"
+        danger
+        busy={renameBusy}
+        onConfirm={async () => {
+          const target = tagToDelete;
+          if (!target) return;
+          await commitTagRename(target, "");
+          setTagToDelete(null);
+        }}
+        onCancel={() => setTagToDelete(null)}
+      />
     </>
   );
 }

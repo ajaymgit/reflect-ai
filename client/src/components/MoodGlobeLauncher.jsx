@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowRight, Gem, X } from "lucide-react";
 import { motion } from "framer-motion";
-import MemoryOrbGlobe from "./MemoryOrbGlobe";
 import DayEntryPreview from "./DayEntryPreview";
+
+const loadMemoryOrbGlobe = () => import("./MemoryOrbGlobe");
+const MemoryOrbGlobe = lazy(loadMemoryOrbGlobe);
 import { apiFetch } from "../api";
 import { MOOD_HEX } from "../utils/moodColors";
 import usePrefersReducedMotion from "../hooks/usePrefersReducedMotion";
@@ -61,6 +63,10 @@ export default function MoodGlobeLauncher({ variant = "card" }) {
     setOpen(true);
   }
 
+  function preloadGlobe() {
+    if (orbs.length > 0) loadMemoryOrbGlobe();
+  }
+
   return (
     <>
       {variant === "feature" ? (
@@ -75,6 +81,8 @@ export default function MoodGlobeLauncher({ variant = "card" }) {
         <button
           type="button"
           onClick={handleOpen}
+          onMouseEnter={preloadGlobe}
+          onFocus={preloadGlobe}
           disabled={orbs.length === 0}
           className="w-full text-left ui-card rounded-2xl border-l-[5px] border-l-[#e8ab5f] p-5 flex items-center gap-5 hover:bg-ink/[0.03] transition disabled:hover:bg-transparent group"
         >
@@ -102,6 +110,8 @@ export default function MoodGlobeLauncher({ variant = "card" }) {
         <button
           type="button"
           onClick={handleOpen}
+          onMouseEnter={preloadGlobe}
+          onFocus={preloadGlobe}
           disabled={orbs.length === 0}
           className="w-full text-left ui-card rounded-2xl p-4 flex items-center gap-4 hover:bg-ink/10 transition disabled:opacity-60 disabled:hover:bg-ink/5 group"
         >
@@ -121,6 +131,8 @@ export default function MoodGlobeLauncher({ variant = "card" }) {
         <button
           type="button"
           onClick={handleOpen}
+          onMouseEnter={preloadGlobe}
+          onFocus={preloadGlobe}
           disabled={orbs.length === 0}
           title={orbs.length ? "Revisit your Keepsakes" : "Mark an entry as a Keepsake to start your collection"}
           aria-label="Open Keepsakes"
@@ -170,7 +182,21 @@ export default function MoodGlobeLauncher({ variant = "card" }) {
                   <X size={18} />
                 </button>
               </div>
-              <MemoryOrbGlobe orbs={orbs} onOrbClick={(orb) => setSelectedDate(orb.date)} />
+              <Suspense
+                fallback={
+                  <div
+                    className="w-full rounded-[24px] bg-[#12180f] border border-white/10 flex flex-col items-center justify-center gap-3 text-sm text-white/70"
+                    style={{ height: "min(70vh, 560px)" }}
+                    role="status"
+                    aria-live="polite"
+                  >
+                    <Gem size={22} className="text-[#e8ab5f] animate-pulse" />
+                    <span>Loading Keepsakes globe…</span>
+                  </div>
+                }
+              >
+                <MemoryOrbGlobe orbs={orbs} onOrbClick={(orb) => setSelectedDate(orb.date)} />
+              </Suspense>
               {selectedDate && (
                 <div className="ui-card rounded-2xl p-4 mt-3">
                   <DayEntryPreview date={selectedDate} />
