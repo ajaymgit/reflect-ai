@@ -24,6 +24,44 @@ import useSpeechToText from "../hooks/useSpeechToText";
 // straight back to listening -- the same two escape hatches real voice
 // assistants give you.
 const SILENCE_MS = 1500;
+const VOICE_STORAGE_KEY = "equoria-voice-name";
+
+// Exclude macOS novelty / intentionally robotic voices from the picker.
+const NOVELTY_VOICES = new Set([
+  "albert", "bad news", "bahh", "bells", "boing", "bubbles", "cellos",
+  "eddy", "flo", "fred", "good news", "grandma", "grandpa", "jester",
+  "junior", "kathy", "organ", "ralph", "reed", "rocko", "sandy",
+  "shelley", "superstar", "trinoids", "whisper", "wobble", "zarvox",
+]);
+
+const PREFERRED_LOCAL_NAMES = [
+  "ava", "zoe", "isha", "siri", "allison", "evan", "nathan",
+  "samantha", "rishi", "karen", "daniel", "moira", "tessa", "serena",
+];
+
+function scoreVoice(voice) {
+  const name = voice.name.toLowerCase();
+  let score = 0;
+  if (voice.localService) score += 40;
+  if (/premium|enhanced|natural|neural/i.test(voice.name)) score += 60;
+  if (/siri/i.test(voice.name)) score += 50;
+  const prefIdx = PREFERRED_LOCAL_NAMES.findIndex((p) => name.includes(p));
+  if (prefIdx !== -1) score += 35 - prefIdx;
+  if (voice.default) score += 5;
+  return score;
+}
+
+function getNaturalEnglishVoices() {
+  if (typeof window === "undefined" || !window.speechSynthesis) return [];
+  const all = window.speechSynthesis.getVoices() || [];
+  return all
+    .filter((v) => /^en\b/i.test(v.lang))
+    .filter((v) => {
+      const baseName = v.name.split("(")[0].trim().toLowerCase();
+      return !NOVELTY_VOICES.has(baseName);
+    })
+    .sort((a, b) => scoreVoice(b) - scoreVoice(a));
+}
 
 function average(levels) {
   if (!levels.length) return 0;
@@ -35,6 +73,14 @@ export default function VoiceChatOverlay({ turns, onSubmit, onClose }) {
   const [muted, setMuted] = useState(false);
   const [pendingTranscript, setPendingTranscript] = useState("");
   const [permissionError, setPermissionError] = useState("");
+  const [voices, setVoices] = useState(() => getNaturalEnglishVoices());
+  const [selectedVoiceName, setSelectedVoiceName] = useState(() => {
+    try {
+      return localStorage.getItem(VOICE_STORAGE_KEY) || "";
+    } catch {
+      return "";
+    }
+  });
 
   const silenceTimerRef = useRef(null);
   const pendingRef = useRef("");
@@ -50,6 +96,35 @@ export default function VoiceChatOverlay({ turns, onSubmit, onClose }) {
   useEffect(() => {
     phaseRef.current = phase;
   }, [phase]);
+
+  // Keep local macOS / browser voices synced as speechSynthesis loads them.
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.speechSynthesis) return;
+    const refresh = () => {
+      const list = getNaturalEnglishVoices();
+      setVoices(list);
+      setSelectedVoiceName((curr) => {
+        if (curr && list.some((v) => v.name === curr)) return curr;
+        return list[0]?.name || "";
+      });
+    };
+    refresh();
+    window.speechSynthesis.addEventListener?.("voiceschanged", refresh);
+    return () => {
+      window.speechSynthesis.removeEventListener?.("voiceschanged", refresh);
+    };
+  }, []);
+
+  const activeVoice = voices.find((v) => v.name === selectedVoiceName) || voices[0] || null;
+
+  function handleVoiceChange(nextName) {
+    setSelectedVoiceName(nextName);
+    try {
+      localStorage.setItem(VOICE_STORAGE_KEY, nextName);
+    } catch {
+      // ignore storage errors
+    }
+  }
 
   function resetSilenceTimer() {
     if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
@@ -157,7 +232,14 @@ export default function VoiceChatOverlay({ turns, onSubmit, onClose }) {
     setPhase("speaking");
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(newTurn.aiResponse);
-    utterance.lang = navigator.language || "en-US";
+    if (activeVoice) {
+      utterance.voice = activeVoice;
+      utterance.lang = activeVoice.lang;
+    } else {
+      utterance.lang = navigator.language || "en-US";
+    }
+    utterance.rate = 0.96;
+    utterance.pitch = 1.0;
     utterance.onend = () => {
       if (!closedRef.current) beginListening();
     };
@@ -234,6 +316,24 @@ export default function VoiceChatOverlay({ turns, onSubmit, onClose }) {
             </p>
           )}
         </div>
+
+        {voices.length > 0 && (
+          <label className="w-full flex items-center justify-between gap-2 text-xs text-ink/60">
+            <span className="shrink-0">Voice</span>
+            <select
+              aria-label="Select voice"
+              value={activeVoice?.name || ""}
+              onChange={(e) => handleVoiceChange(e.target.value)}
+              className="min-w-0 flex-1 rounded-lg border border-ink/15 bg-paper-sunken/70 px-2.5 py-1.5 text-xs text-ink outline-none focus:border-signal"
+            >
+              {voices.map((v) => (
+                <option key={v.name} value={v.name}>
+                  {v.name} ({v.lang})
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
         <div className="flex items-center gap-3">
           <button
