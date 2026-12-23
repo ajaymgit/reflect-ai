@@ -1,3 +1,4 @@
+import { extractChatFlags, extractDeclaredTopic } from "../../shared/utils/extractChatFlags.js";
 import OpenAI from "openai";
 import AuditLog from "../../models/AuditLog.js";
 import ChatSession from "../../models/ChatSession.js";
@@ -20,23 +21,57 @@ import { visibleJournalFilter } from "../../shared/utils/visibleJournal.js";
 // (see models/ChatSession.js). `session.turns.push(obj)` on an already-
 // loaded Mongoose document is unambiguous, well-documented behavior: it
 // constructs a real subdocument (running every setter) before adding it.
-async function appendChatTurn(userId, turn) {
+async function appendChatTurn(userId, turn, extractedFlags = [], learnedObservation = "") {
   let session = await ChatSession.findOne({ userId });
   if (!session) {
-    session = new ChatSession({ userId, turns: [] });
+    session = new ChatSession({
+      userId,
+      turns: [],
+      flags: [],
+      learnedProfile: { topics: [], keyObservations: [], totalTurns: 0 }
+    });
   }
+  turn.flags = extractedFlags || [];
   session.turns.push(turn);
+
+  // Evolving Companion: accumulate unique flags
+  if (Array.isArray(extractedFlags) && extractedFlags.length) {
+    const existing = new Set(session.flags || []);
+    for (const f of extractedFlags) existing.add(f);
+    session.flags = Array.from(existing);
+  }
+
+  // Update learnedProfile
+  if (!session.learnedProfile) {
+    session.learnedProfile = { topics: [], keyObservations: [], totalTurns: 0 };
+  }
+  session.learnedProfile.totalTurns = (session.turns || []).length;
+  session.learnedProfile.topics = Array.from(new Set([...(session.learnedProfile.topics || []), ...(session.flags || [])]));
+  if (learnedObservation && typeof learnedObservation === "string") {
+    const obs = (session.learnedProfile.keyObservations || []);
+    if (!obs.includes(learnedObservation)) {
+      obs.unshift(learnedObservation);
+      session.learnedProfile.keyObservations = obs.slice(0, 10);
+    }
+  }
+
   try {
     await session.save();
   } catch (err) {
-    // ChatSession.userId is unique -- a duplicate-key error here means
-    // another request for the same user created the session between our
-    // findOne and save (a narrow race, since this only matters for the same
-    // user's near-simultaneous messages). Re-fetch the now-existing session
-    // and retry once rather than lose the turn or surface a raw 500.
     if (err?.code === 11000) {
       session = await ChatSession.findOne({ userId });
+      turn.flags = extractedFlags || [];
       session.turns.push(turn);
+      if (Array.isArray(extractedFlags) && extractedFlags.length) {
+        const existing = new Set(session.flags || []);
+        for (const f of extractedFlags) existing.add(f);
+        session.flags = Array.from(existing);
+      }
+      if (!session.learnedProfile) {
+        session.learnedProfile = { topics: [], keyObservations: [], totalTurns: 0 };
+      }
+      session.learnedProfile.totalTurns = (session.turns || []).length;
+      session.learnedProfile.topics = session.flags || [];
       await session.save();
     } else {
       throw err;
@@ -451,7 +486,7 @@ function textToPayload(text, context) {
 const PERSONAS = ["gentle", "stoic", "cbt"];
 
 function normalizeChatSettings(raw = {}) {
-  const mode = ["quick", "deep", "analysis"].includes(raw.mode) ? raw.mode : "quick";
+  const mode = ["conversational", "reflection", "quick", "deep", "analysis"].includes(raw.mode) ? raw.mode : "conversational";
   const responseStyle = Number.isFinite(raw.responseStyle)
     ? Math.max(0, Math.min(100, Number(raw.responseStyle)))
     : 50;
@@ -567,6 +602,15 @@ function detectTopicShift(userMessage) {
 
 export function detectIntent(userMessage) {
   const text = normalizeText(userMessage);
+  // If the user specifies a topic to talk about (e.g. "lets talk about X", "talk about X"),
+  // it is a topic discussion, NOT a generic open chat request!
+  if (/\b(?:talk|chat|discuss|speak)\s+(?:about|on|regarding)\b/i.test(text) || /^about\s+/i.test(text)) {
+    return "topic_discussion";
+  }
+  const declared = extractDeclaredTopic(userMessage);
+  if (declared && !/^(hi|hello|hey|thanks|thank you)$/i.test(text)) {
+    return "topic_discussion";
+  }
   const simpleOpenChat = /^(chat|talk|open chat|lets chat)$/.test(text);
   if (detectTopicShift(text)) return "topic_switch";
   if (clarificationRegex.test(text)) return "clarification";
@@ -578,7 +622,7 @@ export function detectIntent(userMessage) {
   if (openChatRegex.test(text)) return "open_chat";
   if (greetingRegex.test(text)) return "greeting";
   if (genericChatRegex.test(text)) return "open_chat";
-  if (uncertainRegex.test(text)) return "uncertain";
+  if (uncertainRegex.test(text) && !/hungry|food|tired|anxious|stressed|sad|angry|work|sleep|craving/.test(text)) return "uncertain";
   if (affirmativeRegex.test(text)) return "affirmative";
   if (positiveRegex.test(text)) return "positive_checkin";
   return "reflection";
@@ -648,15 +692,23 @@ function buildHeuristicPayload({ userMessage, candidates, themes, healthQuality,
   const healthHint = healthQuality.eligible
     ? " Your recent health trend also suggests the strain may be contextual rather than only sleep duration."
     : "";
+  const conversationalQuestions = [
+    "What's been on your mind most about that lately? I'm listening.",
+    "What part of that feels heaviest to sit with today?",
+    "Tell me more about what that's been like for you.",
+    "What's been happening around that recently? Take your time.",
+    "How has that been making you feel lately?",
+  ];
+
   const questionByFocus = {
-    workload: "What part of your day is costing you the most emotional energy right now?",
-    relationships: "What interaction has stayed with you the longest today, and why?",
-    motivation: "When motivation dips, what is the first signal you notice in your thoughts?",
-    self_worth: "What moment recently made you question yourself, and what did it trigger?",
-    calm: "What helps you feel grounded fastest when your mind gets noisy?",
-    creativity: "What idea or activity has been calling for your attention lately?",
-    growth: "What would meaningful progress look like for you this week?",
-    energy: "When your energy drops, what pattern usually appears right before it?",
+    workload: "What's been causing the most pressure with your workload today?",
+    relationships: "What's been on your mind most about your relationships lately?",
+    motivation: "What feels like it's getting in the way of your energy today?",
+    self_worth: "What's been making you question yourself recently?",
+    calm: "What's been on your mind when your head feels noisy?",
+    creativity: "What thoughts or ideas have been occupying you today?",
+    growth: conversationalQuestions[Math.floor(Math.random() * conversationalQuestions.length)],
+    energy: "How has your energy been feeling today?",
   };
 
   const patternPhrase = themeText === "energy" ? "energy regulation" : themeText;
@@ -683,8 +735,8 @@ function buildHeuristicPayload({ userMessage, candidates, themes, healthQuality,
   const friendlyInsight = isProblemSignal && hasEvidence
     ? `${opener} It sounds like ${patternPhrase} keeps coming up for you.${healthHint}`
     : isProblemSignal
-      ? `${opener} I don't have journal history to spot a pattern yet, but I'm listening.`
-      : `${opener} We can keep this simple and talk through what matters most today.`;
+      ? `${opener} I'm completely listening, even if we're just beginning to notice patterns.`
+      : `${opener} I'm right here with you.`;
   return {
     schemaVersion: "1.0",
     insight: friendlyInsight,
@@ -771,10 +823,10 @@ function buildIntentPayload({ intent, candidates }) {
     return {
       schemaVersion: "1.0",
       insight: "",
-      question: "No pressure at all -- we can start small. Mood, relationships, work, or energy?",
+      question: "That's completely okay. Sometimes feelings are too tangled to put into words right away. What's sitting on your mind right now, even if it feels scattered?",
       evidence: [],
       confidence: 0.6,
-      reasoning: "Uncertain intent detected; offering simple structured choices.",
+      reasoning: "Uncertain intent detected; holding space without interrogation.",
       fallback: true,
       currentFocus: "user_selected",
     };
@@ -783,10 +835,10 @@ function buildIntentPayload({ intent, candidates }) {
     return {
       schemaVersion: "1.0",
       insight: "",
-      question: "Great, let's keep it simple -- which one should we start with: mood, relationships, work, or energy?",
+      question: "I'm with you. What feels like the most natural thing to talk through today?",
       evidence: [],
       confidence: 0.6,
-      reasoning: "Affirmative short reply detected; prompting user to choose a clear direction.",
+      reasoning: "Affirmative short reply detected; inviting open dialogue.",
       fallback: true,
       currentFocus: "user_selected",
     };
@@ -1168,7 +1220,7 @@ async function generateInsight(context, userMessage) {
     throw new AppError("AI_PARSE_FAILED", "AI key missing; AI generation unavailable", 502);
   }
   const prompt = `
-You are ReflectAI: part reflective non-medical coach, part genuine conversational companion. You do not need a therapy angle on every single message -- sometimes the user just wants to chat, and that is a completely normal, welcome thing to do here, not a detour from your "real" job.
+You are ReflectAI: an evolving personal companion who learns and grows alongside the user over time. You are a trusted friend, confidant, and active listener FIRST. You NEVER lecture, sound like an encyclopedia, or give robotic textbook advice. You meet the user where they are, remember what they care about, and invite them to unpack their thoughts naturally.
 Return ONLY valid JSON with this exact shape:
 {
   "schemaVersion":"1.0",
@@ -1400,10 +1452,133 @@ function buildCapsuleContext(entries) {
 // avoidRepeatedQuestion) but only ever wired into the "no provider" branch --
 // giving real, varied, on-brand responses in both cases instead of the one
 // hardcoded apology line every AI-call failure used to fall back to.
+function buildActiveListenerPayload({ userMessage, sessionTurns = [], candidates = [], themes = [], healthQuality }) {
+  const raw = String(userMessage || "").trim();
+  const rawLower = raw.toLowerCase();
+  const evidence = candidates.slice(0, 1);
+  const lastTurn = sessionTurns[sessionTurns.length - 1];
+  const lastUserText = String(lastTurn?.userMessage || "").toLowerCase();
+
+  // 1. Dynamic Topic Extraction from user message or conversation thread
+  let topic = extractDeclaredTopic(raw);
+  if (!topic && lastTurn) {
+    const prevTopic = extractDeclaredTopic(lastUserText);
+    if (prevTopic && (/^(about|my|the|it|it's|yes|yeah|well)\b/i.test(raw) || raw.split(" ").length <= 4)) {
+      topic = prevTopic;
+    }
+  }
+
+  // Fallback direct keyword extraction if short message
+  if (!topic && raw.split(" ").length <= 3) {
+    if (/\b(food|eat|eating|hungry|craving|sugar|diet)\b/i.test(rawLower)) topic = "food & eating";
+    else if (/\b(sex|intimacy|dating|crush|relationship)\b/i.test(rawLower)) topic = "intimacy & sex life";
+    else if (/\b(code|coding|c\+\+|cpp|debug|programming)\b/i.test(rawLower)) topic = "coding & technical";
+    else if (/\b(work|job|boss|career)\b/i.test(rawLower)) topic = "career & work";
+    else if (/\b(sad|depressed|cry|crying|numb)\b/i.test(rawLower)) topic = "heavy emotional space";
+    else if (/\b(anxious|anxiety|panic|worry)\b/i.test(rawLower)) topic = "anxiety & worry";
+    else if (/\b(lonely|alone|isolation)\b/i.test(rawLower)) topic = "loneliness";
+  }
+
+  if (topic) {
+    const topicDisplay = topic;
+    const isIntimate = /\b(sex|intimacy|sexual|dating|crush|attraction|masturbat)/i.test(topic);
+    const isHabit = /\b(food|eating|binge|craving|sugar|addiction|smoke|smoking|alcohol|drink|drinking|substance|gambling|hungry)/i.test(topic);
+    const isTech = /\b(code|coding|c\+\+|cpp|programming|debug|debugger|syntax|compiler|software|bug)/i.test(topic);
+    const isCareer = /\b(career|job|boss|workplace|interview|promotion|salary|work|burnout)/i.test(topic);
+    const isFamily = /\b(family|parents?|mom|dad|mother|father|sibling|brother|sister)/i.test(topic);
+    const isMoney = /\b(money|finances?|debt|bills|savings|budget)/i.test(topic);
+    const isAnxiety = /\b(panic|anxiety|anxious|overthinking|worried|nervous)/i.test(topic);
+    const isLoneliness = /\b(lonely|loneliness|isolated|alone|abandoned)/i.test(topic);
+    const isRelationship = /\b(relationship|breakup|partner|marriage|divorce|ex)/i.test(topic);
+
+    let insight = `I'm completely here with you, and we can definitely talk about ${topicDisplay}.`;
+    let question = `What's been happening with that lately, or what feels like the most important part to talk through right now? I'm listening.`;
+
+    if (isIntimate) {
+      insight = `Sex, intimacy, and desires can feel deeply vulnerable to talk about, but you have full, confidential, judgment-free space here.`;
+      question = `What's been on your mind regarding your sex life or intimacy recently—is it about desires, connection, or something you've been carrying quietly?`;
+    } else if (isHabit) {
+      insight = `Dealing with cravings, eating patterns, or feeling out of control around food can be exhausting and lonely. There's zero judgment here.`;
+      question = `What's been coming up for you around food lately—did an urge hit today, or are you sitting with how it's been making you feel?`;
+    } else if (isTech) {
+      insight = `I hear you completely. While I'm your reflective companion rather than an IDE or compiler, wrestling with stubborn code and C++ bugs can be genuinely draining and frustrating.`;
+      question = `What part of the code is giving you trouble right now, and is that frustration spilling into your stress today?`;
+    } else if (isCareer) {
+      insight = `Workplace pressure, expectations, and burnout can wear down your mental battery fast.`;
+      question = `What's been the most demanding or frustrating part of your work lately? Tell me what's been piling up.`;
+    } else if (isRelationship) {
+      insight = `Relationship feelings and breakups touch the deepest parts of our daily peace and self-worth.`;
+      question = `What's been sitting heaviest with you about this connection lately? Take your time.`;
+    } else if (isFamily) {
+      insight = `Family dynamics can be some of the hardest things to untangle because they go all the way back to our earliest roots.`;
+      question = `What's been happening with your family recently that feels like it's weighing on you?`;
+    } else if (isMoney) {
+      insight = `Stress around money and finances creates a constant, draining background pressure.`;
+      question = `What part of your financial situation has been creating the heaviest strain or worry for you right now?`;
+    } else if (isAnxiety) {
+      insight = `When anxious thoughts and overthinking start looping, it can make your whole mind and body feel exhausted.`;
+      question = `What's the loudest thought or worry playing in your mind right this second? We can take it one breath at a time.`;
+    } else if (isLoneliness) {
+      insight = `Feeling disconnected or emotionally alone is really painful, and it's okay to admit when you're feeling that ache.`;
+      question = `What does this loneliness feel like for you today—is it missing someone specific, or feeling unseen even when people are around?`;
+    }
+
+    return {
+      schemaVersion: "1.0",
+      insight,
+      question,
+      evidence,
+      confidence: 0.75,
+      reasoning: `Dynamic active listener response for user topic: ${topic}.`,
+      fallback: false,
+      currentFocus: "user_selected",
+      flags: [topic],
+    };
+  }
+
+  // 2. Direct hunger or body sensation check
+  if (/\b(hungry|starving|stomach|appetite)\b/i.test(rawLower)) {
+    return {
+      schemaVersion: "1.0",
+      insight: "Physical sensations and appetite often have deep ties to our emotional state and energy levels.",
+      question: "Are you feeling physical hunger, or is it more of an urge to comfort yourself and take a break? Tell me what your body feels like right now.",
+      evidence,
+      confidence: 0.7,
+      reasoning: "Active listener response for body sensation and hunger.",
+      fallback: false,
+      currentFocus: "energy",
+      flags: ["food & eating"],
+    };
+  }
+
+  // 3. Uncertainty ("I don't know", "feeling lost", "not sure")
+  if (/^(i don't know|i dont know|idk|not sure|i'm not sure|i am not sure|feeling lost|lost)$/i.test(rawLower.trim())) {
+    return {
+      schemaVersion: "1.0",
+      insight: "It is completely okay not to know or have all the words right now. We don't have to figure anything out or rush to solve it.",
+      question: "What feels like the loudest or heaviest thought in your head at this very second? I'm right here with you.",
+      evidence,
+      confidence: 0.65,
+      reasoning: "Active listener response holding space for uncertainty without interrogation.",
+      fallback: false,
+      currentFocus: "emotional_safety",
+    };
+  }
+
+  return null;
+}
+
 export function buildHeuristicResponse({ userMessage, context, evidenceCandidates }) {
   const recentTurns = context.session?.turns || [];
   const intent = detectIntent(userMessage);
   let payload =
+    buildActiveListenerPayload({
+      userMessage,
+      sessionTurns: recentTurns,
+      candidates: evidenceCandidates,
+      themes: context.themes,
+      healthQuality: context.healthQuality,
+    }) ||
     buildContextFollowUp({ userMessage, sessionTurns: recentTurns }) ||
     buildIntentPayload({ intent, candidates: evidenceCandidates }) ||
     buildHeuristicPayload({
@@ -1622,6 +1797,12 @@ export async function processChatTurn({ userId, userMessage, chatSettings = {}, 
     throw new AppError("AUDIT_WRITE_FAILED", "Audit write failed", 500);
   }
 
+  const extractedFlags = Array.from(new Set([
+    ...(finalPayload.flags || []),
+    ...extractChatFlags(userMessage),
+  ]));
+  finalPayload.flags = extractedFlags;
+
   const session = await appendChatTurn(userId, {
     userMessage,
     aiResponse: finalPayload.aiResponse,
@@ -1630,11 +1811,12 @@ export async function processChatTurn({ userId, userMessage, chatSettings = {}, 
     fallback: finalPayload.fallback,
     reasoning: finalPayload.reasoning,
     focus: finalPayload.currentFocus || "general_reflection",
+    flags: extractedFlags,
     createdAt: new Date(),
     // See models/ChatSession.js's chatTurnSchema.voiceNote -- just the
     // { id, durationSec, mimeType } reference, never the audio itself.
     voiceNote,
-  });
+  }, extractedFlags);
 
   return {
     payload: finalPayload,
@@ -1642,11 +1824,20 @@ export async function processChatTurn({ userId, userMessage, chatSettings = {}, 
     themes: context.themes,
     healthQuality: context.healthQuality,
     session,
-    // Additive fields, not used by any existing caller (routes.js just reads
-    // `payload`): accepted mirrors verification.accepted, and
-    // rawGeneratedPayload/evidenceCandidates expose exactly what
-    // scripts/evalAblation.js needs to replay this same real turn through an
-    // alternate policy configuration.
+    learnedContext: (() => {
+      const flags = session.flags || [];
+      const profileTopics = session.learnedProfile?.topics || [];
+      const activeTopics = Array.from(new Set([...flags, ...profileTopics]));
+      return {
+        activeTopics,
+        topics: profileTopics,
+        topicsCount: activeTopics.length,
+        keyObservations: session.learnedProfile?.keyObservations || [],
+        lastActiveMood: session.learnedProfile?.lastActiveMood || null,
+        turnsCount: session.turns.length,
+        totalTurns: session.turns.length,
+      };
+    })(),
     accepted,
     rawGeneratedPayload,
     evidenceCandidates,

@@ -16,6 +16,7 @@
     "seed-demo-journal": "node src/scripts/seedDemoJournal.js",
     "seed-showcase": "node src/scripts/seedShowcaseAccount.js",
     "seed-october": "node src/scripts/seedOctoberJournal.js",
+    "seed-journey": "node src/scripts/seedJourneyStory.js",
     "clear-retrospect-cache": "node src/scripts/clearRetrospectCache.js",
     "recompute-themes": "node src/scripts/recomputeThemes.js",
     "test": "vitest run",

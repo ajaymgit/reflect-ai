@@ -6,6 +6,7 @@
     "dev": "concurrently \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
     "seed": "npm run seed --prefix server",
     "seed-october": "npm run seed-october --prefix server",
+    "seed-journey": "npm run seed-journey --prefix server",
     "start": "concurrently \"npm start --prefix server\" \"npm run preview --prefix client\""
   },
   "devDependencies": {

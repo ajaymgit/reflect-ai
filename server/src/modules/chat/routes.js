@@ -44,17 +44,29 @@ router.get(
   requireAuth,
   asyncHandler(async (req, res) => {
     const session = await ChatSession.findOne({ userId: req.user._id });
-    res.json({ turns: session?.turns || [] });
+    const flags = session?.flags || [];
+    const profileTopics = session?.learnedProfile?.topics || [];
+    const activeTopics = Array.from(new Set([...flags, ...profileTopics]));
+    const keyObservations = session?.learnedProfile?.keyObservations || [];
+    res.json({
+      turns: session?.turns || [],
+      flags,
+      learnedContext: {
+        topicsCount: activeTopics.length,
+        activeTopics,
+        topics: profileTopics,
+        keyObservations,
+        lastActiveMood: session?.learnedProfile?.lastActiveMood || null,
+        turnsCount: session?.turns?.length || 0,
+      },
+    });
   }),
 );
 
 // "New chat" -- clears the visible thread and the memory context/journal
 // evidence future turns can draw on (chatSettings.useMemory reads this same
 // turns array server-side in service.js), rather than just resetting client
-// state and leaving the old thread to reappear on next load. Deliberately a
-// real delete of the turns array, not a soft "archived" flag -- there's
-// nowhere in the app a past chat session is ever browsed back through the
-// way journal entries are, so there's no value in keeping it around.
+// state and leaving the old thread to reappear on next load.
 router.delete(
   "/session",
   requireAuth,
@@ -65,4 +77,3 @@ router.delete(
 );
 
 export default router;
-

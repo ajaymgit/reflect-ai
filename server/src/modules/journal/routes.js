@@ -5,7 +5,7 @@ import { requireAuth } from "../../shared/middleware/auth.js";
 import { validateRequest } from "../../shared/middleware/validateRequest.js";
 import { quickJournalSchema, updateJournalSchema, renameTagSchema } from "../../shared/validators/chatSchemas.js";
 import { asyncHandler } from "../../shared/utils/asyncHandler.js";
-import { extractThemes } from "../../shared/utils/extractThemes.js";
+import { extractThemes, isGenericThemeWord } from "../../shared/utils/extractThemes.js";
 import { embedJournalEntry, findSemanticMatches } from "../../shared/services/embeddings.js";
 import { logError } from "../../shared/utils/logger.js";
 import { visibleJournalFilter as visibleFilter } from "../../shared/utils/visibleJournal.js";
@@ -32,13 +32,62 @@ function truncateAtWord(text, maxLen) {
   return `${clean}…`;
 }
 
+const SEARCH_STOPWORDS = new Set([
+  "a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "from",
+  "had", "has", "have", "i", "in", "is", "it", "me", "my", "of", "on", "or",
+  "so", "that", "the", "this", "to", "was", "we", "were", "what", "when",
+  "where", "who", "why", "with", "you", "your",
+]);
+
+function findKeywordMatches(journals, queryText, limit = 8) {
+  const lowerQuery = String(queryText || "").trim().toLowerCase();
+  if (!lowerQuery) return [];
+  const rawTokens = lowerQuery.split(/[^a-z0-9]+/).filter((t) => t.length >= 2);
+  const meaningful = rawTokens.filter((t) => !SEARCH_STOPWORDS.has(t));
+  const tokens = meaningful.length ? meaningful : rawTokens;
+  if (!tokens.length) return [];
+
+  const scored = [];
+  for (const journal of journals) {
+    const title = String(journal.title || "").toLowerCase();
+    const content = String(journal.content || "").toLowerCase();
+    const tags = Array.isArray(journal.tags) ? journal.tags.join(" ").toLowerCase() : "";
+    const themes = Array.isArray(journal.themes) ? journal.themes.join(" ").toLowerCase() : "";
+    const mood = String(journal.mood || "").toLowerCase();
+    const haystack = `${title} ${tags} ${themes} ${mood} ${content}`;
+
+    let hits = 0;
+    let bonus = 0;
+    if (lowerQuery.length >= 3 && haystack.includes(lowerQuery)) {
+      bonus += 0.35;
+    }
+    for (const tok of tokens) {
+      if (title.includes(tok) || tags.includes(tok) || themes.includes(tok)) {
+        hits += 1;
+        bonus += 0.15;
+      } else if (content.includes(tok) || mood === tok) {
+        hits += 1;
+      }
+    }
+    if (hits === 0 && bonus === 0) continue;
+
+    const coverage = hits / tokens.length;
+    const score = Math.min(0.99, Math.max(0.35, coverage * 0.65 + bonus));
+    scored.push({ journal, score });
+  }
+
+  return scored
+    .sort((a, b) => b.score - a.score || new Date(b.journal.createdAt) - new Date(a.journal.createdAt))
+    .slice(0, limit);
+}
+
 // Meaning-based recall over a user's own journal entries -- e.g. "what did I
 // say about my thesis advisor" can surface an entry that never uses those
-// exact words, unlike a plain text-contains search. Returns an empty result
-// (not an error) with mode:"unavailable" when no entries have an embedding
-// yet (see scripts/embedJournalEntries.js) or Ollama's embedding model isn't
-// reachable/pulled, so the client can show an honest "not ready yet" state
-// instead of "no results" for what could be a great match.
+// exact words, unlike a plain text-contains search. When semantic embeddings
+// aren't available (e.g. Ollama offline/not pulled) or return no hits above
+// threshold, falls back to smart keyword/theme/tag matching so clicking theme
+// chips or searching entries always returns real matches instead of a false
+// "No closely related entries found."
 router.get(
   "/search",
   requireAuth,
@@ -47,13 +96,25 @@ router.get(
     if (!q) return res.json({ mode: "empty_query", results: [] });
 
     const journals = await JournalEntry.find(visibleFilter({ userId: req.user._id }))
-      .select("+embedding content mood title createdAt")
+      .sort({ createdAt: -1 })
+      .select("+embedding content mood title tags themes createdAt")
       .limit(200);
-    const hasAnyEmbeddings = journals.some((j) => Array.isArray(j.embedding));
-    const matches = await findSemanticMatches(journals, q, { limit: 8 });
+    const semanticMatches = await findSemanticMatches(journals, q, { limit: 8, minScore: 0.45 });
+
+    let mode = "semantic";
+    let matches = semanticMatches;
+    if (!matches.length) {
+      const keywordMatches = findKeywordMatches(journals, q, 8);
+      if (keywordMatches.length) {
+        mode = "keyword";
+        matches = keywordMatches;
+      } else {
+        mode = "no_match";
+      }
+    }
 
     res.json({
-      mode: matches.length ? "semantic" : hasAnyEmbeddings ? "no_match" : "unavailable",
+      mode,
       results: matches.map(({ journal, score }) => ({
         id: journal._id,
         title: journal.title || "",
@@ -73,7 +134,7 @@ router.get(
     const entries = await JournalEntry.find(visibleFilter({ userId: req.user._id }))
       .sort({ createdAt: -1 })
       .limit(30)
-      .select("_id content mood title tags isKeepsake createdAt");
+      .select("_id content mood title tags media isKeepsake createdAt");
     res.json({ entries });
   }),
 );
@@ -118,7 +179,7 @@ router.get(
           .sort({ createdAt: -1 })
           .skip((page - 1) * limit)
           .limit(limit)
-          .select("_id content mood title tags isKeepsake createdAt"),
+          .select("_id content mood title tags media isKeepsake createdAt"),
         JournalEntry.countDocuments(filter),
       ]);
       return res.json({ entries, page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) });
@@ -126,7 +187,7 @@ router.get(
 
     const all = await JournalEntry.find(filter)
       .sort({ createdAt: -1 })
-      .select("_id content mood title tags isKeepsake createdAt");
+      .select("_id content mood title tags media isKeepsake createdAt");
     const matched = all.filter((e) => (e.tags || []).some((t) => String(t).trim().toLowerCase() === tagFilter));
     const total = matched.length;
     const start = (page - 1) * limit;
@@ -239,7 +300,7 @@ router.get(
     for (const entry of entries) {
       for (const rawTheme of entry.themes || []) {
         const theme = String(rawTheme).trim().toLowerCase();
-        if (!theme) continue;
+        if (!theme || isGenericThemeWord(theme)) continue;
         counts.set(theme, (counts.get(theme) || 0) + 1);
       }
     }
@@ -278,7 +339,7 @@ router.get(
       }),
     )
       .sort({ createdAt: -1 })
-      .select("_id content mood title tags isKeepsake createdAt");
+      .select("_id content mood title tags media isKeepsake createdAt");
     res.json({ entry });
   }),
 );
@@ -303,7 +364,7 @@ router.get(
     const currentYear = now.getFullYear();
 
     const entries = await JournalEntry.find(visibleFilter({ userId: req.user._id }))
-      .select("_id content mood title tags isKeepsake createdAt")
+      .select("_id content mood title tags media isKeepsake createdAt")
       .sort({ createdAt: -1 });
 
     const matches = entries
@@ -317,6 +378,7 @@ router.get(
         content: e.content,
         mood: e.mood,
         tags: e.tags,
+        media: e.media || [],
         isKeepsake: e.isKeepsake,
         createdAt: e.createdAt,
         yearsAgo: currentYear - new Date(e.createdAt).getFullYear(),
@@ -353,7 +415,7 @@ router.get(
     const entry = await JournalEntry.findOne(filter)
       .sort({ createdAt: 1 })
       .skip(skip)
-      .select("_id content mood title tags isKeepsake createdAt");
+      .select("_id content mood title tags media isKeepsake createdAt");
 
     res.json({ entry, total });
   }),
@@ -373,7 +435,9 @@ router.get(
 function topThemesFrom(entries) {
   const counts = {};
   for (const e of entries) {
-    for (const t of e.themes || []) {
+    for (const rawT of e.themes || []) {
+      const t = String(rawT || "").trim().toLowerCase();
+      if (!t || isGenericThemeWord(t)) continue;
       counts[t] = (counts[t] || 0) + 1;
     }
   }
@@ -418,7 +482,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const now = new Date();
     const entries = await JournalEntry.find({ userId: req.user._id, revealAt: { $ne: null } })
-      .select("_id content mood title tags themes isKeepsake createdAt revealAt")
+      .select("_id content mood title tags themes media isKeepsake createdAt revealAt")
       .sort({ revealAt: 1 });
 
     const waiting = [];
@@ -434,6 +498,7 @@ router.get(
           mood: e.mood,
           tags: e.tags,
           themes: e.themes,
+          media: e.media || [],
           isKeepsake: e.isKeepsake,
           createdAt: e.createdAt,
           revealAt: e.revealAt,
@@ -488,7 +553,7 @@ router.get(
     // to a nonexistent entry.
     const entry = await JournalEntry.findOne(
       visibleFilter({ _id: req.params.id, userId: req.user._id }),
-    ).select("_id content mood title tags isKeepsake createdAt");
+    ).select("_id content mood title tags media isKeepsake createdAt");
     if (!entry) return res.status(404).json({ code: "NOT_FOUND", message: "Entry not found." });
     res.json({ entry });
   }),
@@ -517,7 +582,7 @@ router.patch(
     const entry = await JournalEntry.findOne(visibleFilter({ _id: req.params.id, userId: req.user._id }));
     if (!entry) return res.status(404).json({ code: "NOT_FOUND", message: "Entry not found." });
 
-    const { content, mood, title, tags, isKeepsake } = req.validated.body;
+    const { content, mood, title, tags, isKeepsake, media } = req.validated.body;
 
     // themes/embedding only get recomputed when content actually changed --
     // both are pure derivatives of it (see extractThemes/embedJournalEntry),
@@ -537,6 +602,7 @@ router.patch(
     if (mood !== undefined) entry.mood = mood;
     if (tags !== undefined) entry.tags = tags;
     if (isKeepsake !== undefined) entry.isKeepsake = isKeepsake;
+    if (media !== undefined) entry.media = media;
 
     await entry.save();
 
@@ -601,6 +667,7 @@ router.post(
       mood: req.validated.body.mood,
       title: req.validated.body.title || "",
       tags: req.validated.body.tags || [],
+      media: req.validated.body.media || [],
       themes: extractThemes(req.validated.body.content),
       isKeepsake: req.validated.body.isKeepsake === true,
       revealAt,

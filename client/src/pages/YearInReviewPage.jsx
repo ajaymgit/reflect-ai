@@ -1,7 +1,20 @@
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { Link } from "react-router-dom";
-import { Download, Mail, Printer } from "lucide-react";
+import {
+  Activity,
+  ArrowRight,
+  Bookmark,
+  BookOpen,
+  CheckCircle2,
+  Clock,
+  Download,
+  Mail,
+  Minus,
+  Printer,
+  TrendingDown,
+  TrendingUp,
+} from "lucide-react";
 import { apiFetch } from "../api";
 import usePrefersReducedMotion from "../hooks/usePrefersReducedMotion";
 import { moodDotStyle, MOOD_HEX } from "../utils/moodColors";
@@ -19,6 +32,15 @@ const SCORE_COLOR = {
   1: MOOD_HEX.stressed,
   0: MOOD_HEX.angry,
 };
+
+function formatShortDate(dateValue) {
+  if (!dateValue) return "";
+  return new Date(dateValue).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
 
 // The full month-by-month trajectory the server now computes but previously
 // discarded (only the single best/hardest month ever reached this page).
@@ -123,7 +145,11 @@ async function downloadShareCard(data, memberSince) {
 
   ctx.fillStyle = "rgba(23,20,15,0.4)";
   ctx.font = "20px 'JetBrains Mono', monospace";
-  ctx.fillText(`${data.totalWords?.toLocaleString?.() ?? data.totalWords ?? 0} words in total`, 80, height - 80);
+  const pages = data.writingRhythm?.bookPagesEquivalent;
+  const footerLine = pages
+    ? `${data.totalWords?.toLocaleString?.() ?? data.totalWords ?? 0} words · ~${pages} book ${pages === 1 ? "page" : "pages"}`
+    : `${data.totalWords?.toLocaleString?.() ?? data.totalWords ?? 0} words in total`;
+  ctx.fillText(footerLine, 80, height - 80);
 
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
   const url = URL.createObjectURL(blob);
@@ -272,6 +298,16 @@ export default function YearInReviewPage() {
   const moodTotal = moodEntries.reduce((sum, [, c]) => sum + c, 0);
   const maxMoodCount = moodEntries[0]?.[1] || 1;
 
+  const rhythm = data.writingRhythm;
+  const shift = data.emotionalShift;
+  const deepest = data.deepestReflection;
+  const keepsakes = data.keepsakes;
+  const body = data.bodySummary;
+  const habits = data.habitSummary;
+
+  const ShiftIcon =
+    shift?.direction === "brighter" ? TrendingUp : shift?.direction === "heavier" ? TrendingDown : Minus;
+
   return (
     <main className="ui-page">
       <motion.div className="max-w-4xl mx-auto space-y-4" variants={cVariants} initial="hidden" animate="visible">
@@ -328,6 +364,12 @@ export default function YearInReviewPage() {
             <p className="text-sm text-ink/60 mt-2">
               across {data.daysJournaled} {data.daysJournaled === 1 ? "day" : "days"} -- {data.totalWords.toLocaleString()} words in total
             </p>
+            {rhythm && (
+              <p className="text-xs text-ink/50 mt-1">
+                Roughly {rhythm.bookPagesEquivalent} {rhythm.bookPagesEquivalent === 1 ? "page" : "pages"} of a book · averaging{" "}
+                {rhythm.avgWordsPerEntry} words per entry
+              </p>
+            )}
           </div>
           {/* Third column only appears once there's a real capsule to talk
               about -- capsulesSealed was computed server-side for the first
@@ -445,6 +487,206 @@ export default function YearInReviewPage() {
                 <p className="ui-kicker">Hardest stretch</p>
                 <p className="ui-hero-number text-2xl mt-2">{data.hardestMonth.label}</p>
                 <p className="text-xs text-ink/50 mt-1">{data.hardestMonth.count} entries</p>
+              </div>
+            )}
+          </motion.div>
+        )}
+
+        {(rhythm || shift) && (
+          <motion.div variants={iVariants} className={`grid ${rhythm && shift ? "md:grid-cols-2" : ""} gap-4`}>
+            {rhythm && (
+              <div className="ui-card rounded-2xl p-6">
+                <p className="ui-kicker flex items-center gap-1.5">
+                  <Clock size={12} className="text-ink/50" />
+                  Your writing rhythm
+                </p>
+                <p className="text-xs text-ink/45 mt-0.5">When you naturally reach for the page.</p>
+                <div className="mt-4 space-y-3">
+                  {rhythm.favoriteTimeOfDay && (
+                    <div className="flex items-baseline justify-between gap-3 border-b border-ink/8 pb-2.5">
+                      <span className="text-xs text-ink/60">Favorite hour</span>
+                      <span className="text-sm font-medium text-ink">
+                        {rhythm.favoriteTimeOfDay.label}{" "}
+                        <span className="text-xs text-ink/45 ui-mono">({rhythm.favoriteTimeOfDay.pct}%)</span>
+                      </span>
+                    </div>
+                  )}
+                  {rhythm.favoriteWeekday && (
+                    <div className="flex items-baseline justify-between gap-3 border-b border-ink/8 pb-2.5">
+                      <span className="text-xs text-ink/60">Most reflective day</span>
+                      <span className="text-sm font-medium text-ink">
+                        {rhythm.favoriteWeekday.label}s{" "}
+                        <span className="text-xs text-ink/45 ui-mono">({rhythm.favoriteWeekday.count})</span>
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className="text-xs text-ink/60">Average depth</span>
+                    <span className="text-sm font-medium text-ink">
+                      {rhythm.avgWordsPerEntry} words{" "}
+                      <span className="text-xs text-ink/45">/ entry</span>
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {shift && (
+              <div className="ui-card rounded-2xl p-6">
+                <p className="ui-kicker flex items-center gap-1.5">
+                  <ShiftIcon size={12} className="text-ink/50" />
+                  How your year shifted
+                </p>
+                <p className="text-xs text-ink/45 mt-0.5">First half vs. second half of your entries.</p>
+                {shift.firstHalfTopMood && shift.secondHalfTopMood && (
+                  <div className="mt-4 flex items-center gap-2.5 text-sm font-medium capitalize">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-ink/5 border border-ink/10">
+                      <span className="h-2 w-2 rounded-full" style={moodDotStyle(shift.firstHalfTopMood)} />
+                      {shift.firstHalfTopMood}
+                    </span>
+                    <ArrowRight size={14} className="text-ink/40" />
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-ink/5 border border-ink/10">
+                      <span className="h-2 w-2 rounded-full" style={moodDotStyle(shift.secondHalfTopMood)} />
+                      {shift.secondHalfTopMood}
+                    </span>
+                  </div>
+                )}
+                <p className="text-sm text-ink/75 mt-3 leading-relaxed">{shift.summary}</p>
+              </div>
+            )}
+          </motion.div>
+        )}
+
+        {deepest && (
+          <motion.div variants={iVariants} className="ui-card rounded-2xl p-6">
+            <div className="flex items-start justify-between gap-3 flex-wrap">
+              <div>
+                <p className="ui-kicker flex items-center gap-1.5">
+                  <BookOpen size={12} className="text-ink/50" />
+                  Your deepest reflection
+                </p>
+                <p className="text-xs text-ink/45 mt-0.5">The longest entry you wrote this year.</p>
+              </div>
+              <div className="flex items-center gap-2 text-xs text-ink/55 ui-mono">
+                <span className="inline-flex items-center gap-1.5 capitalize">
+                  <span className="h-2 w-2 rounded-full" style={moodDotStyle(deepest.mood)} />
+                  {deepest.mood}
+                </span>
+                <span>·</span>
+                <span>{deepest.wordCount.toLocaleString()} words</span>
+                <span>·</span>
+                <span>{formatShortDate(deepest.createdAt)}</span>
+              </div>
+            </div>
+            {deepest.title && <h3 className="text-base font-semibold text-ink mt-3">{deepest.title}</h3>}
+            <p className="text-sm text-ink/75 mt-2 leading-relaxed italic">“{deepest.excerpt}”</p>
+          </motion.div>
+        )}
+
+        {keepsakes?.items?.length > 0 && (
+          <motion.div variants={iVariants} className="ui-card rounded-2xl p-6">
+            <div className="flex items-baseline justify-between gap-3 flex-wrap">
+              <div>
+                <p className="ui-kicker flex items-center gap-1.5">
+                  <Bookmark size={12} className="text-ink/50" />
+                  Moments you kept
+                </p>
+                <p className="text-xs text-ink/45 mt-0.5">
+                  {keepsakes.count} {keepsakes.count === 1 ? "entry" : "entries"} you marked as a Keepsake this year.
+                </p>
+              </div>
+              <Link to="/journal" className="no-print text-xs text-ink/55 hover:text-ink">
+                Open journal
+              </Link>
+            </div>
+            <div className="mt-4 grid sm:grid-cols-3 gap-3">
+              {keepsakes.items.map((item) => (
+                <div key={item.id} className="rounded-xl border border-ink/10 bg-ink/[0.03] p-4 flex flex-col justify-between">
+                  <div>
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-ink/50 ui-mono">
+                      <span>{formatShortDate(item.createdAt)}</span>
+                      <span className="inline-flex items-center gap-1 capitalize">
+                        <span className="h-1.5 w-1.5 rounded-full" style={moodDotStyle(item.mood)} />
+                        {item.mood}
+                      </span>
+                    </div>
+                    {item.title && <p className="text-sm font-medium text-ink mt-2 line-clamp-1">{item.title}</p>}
+                    <p className="text-xs text-ink/70 mt-1.5 leading-relaxed line-clamp-3">{item.excerpt}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </motion.div>
+        )}
+
+        {(body || habits) && (
+          <motion.div variants={iVariants} className={`grid ${body && habits ? "md:grid-cols-2" : ""} gap-4`}>
+            {body && (
+              <div className="ui-card rounded-2xl p-6">
+                <p className="ui-kicker flex items-center gap-1.5">
+                  <Activity size={12} className="text-ink/50" />
+                  Your body, by the numbers
+                </p>
+                <p className="text-xs text-ink/45 mt-0.5">Across {body.daysTracked} tracked days this year.</p>
+                <div className="grid grid-cols-2 gap-3 mt-4">
+                  {body.totalSteps !== null && (
+                    <div className="rounded-xl bg-ink/[0.03] border border-ink/8 p-3">
+                      <p className="ui-hero-number text-xl">{body.totalSteps.toLocaleString()}</p>
+                      <p className="text-[11px] text-ink/55 mt-0.5">
+                        steps (~{body.approxKm?.toLocaleString()} km)
+                      </p>
+                    </div>
+                  )}
+                  {body.avgSleepHours !== null && (
+                    <div className="rounded-xl bg-ink/[0.03] border border-ink/8 p-3">
+                      <p className="ui-hero-number text-xl">{body.avgSleepHours}h</p>
+                      <p className="text-[11px] text-ink/55 mt-0.5">average sleep</p>
+                    </div>
+                  )}
+                  {body.avgStressScore !== null && (
+                    <div className="rounded-xl bg-ink/[0.03] border border-ink/8 p-3">
+                      <p className="ui-hero-number text-xl">{body.avgStressScore}/100</p>
+                      <p className="text-[11px] text-ink/55 mt-0.5">average stress</p>
+                    </div>
+                  )}
+                  {body.mostActiveDay && (
+                    <div className="rounded-xl bg-ink/[0.03] border border-ink/8 p-3">
+                      <p className="ui-hero-number text-xl">{body.mostActiveDay.steps.toLocaleString()}</p>
+                      <p className="text-[11px] text-ink/55 mt-0.5">
+                        peak day ({formatShortDate(body.mostActiveDay.date)})
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {habits && (
+              <div className="ui-card rounded-2xl p-6 flex flex-col justify-between">
+                <div>
+                  <p className="ui-kicker flex items-center gap-1.5">
+                    <CheckCircle2 size={12} className="text-ink/50" />
+                    Habits you showed up for
+                  </p>
+                  <p className="text-xs text-ink/45 mt-0.5">
+                    Across {habits.activeHabitsCount} {habits.activeHabitsCount === 1 ? "habit" : "habits"} tracked this year.
+                  </p>
+                  <div className="mt-4">
+                    <p className="ui-hero-number text-4xl text-accent-ember">{habits.totalCheckIns}</p>
+                    <p className="text-xs text-ink/55 mt-0.5">
+                      total {habits.totalCheckIns === 1 ? "check-in" : "check-ins"} logged
+                    </p>
+                  </div>
+                </div>
+                {habits.topHabit && (
+                  <div className="mt-4 pt-3 border-t border-ink/10 flex items-baseline justify-between gap-3">
+                    <span className="text-xs text-ink/55">Most consistent</span>
+                    <span className="text-sm font-medium text-ink">
+                      {habits.topHabit.name}{" "}
+                      <span className="text-xs text-ink/45 ui-mono">({habits.topHabit.count}×)</span>
+                    </span>
+                  </div>
+                )}
               </div>
             )}
           </motion.div>

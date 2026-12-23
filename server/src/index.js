@@ -79,7 +79,12 @@ app.use(
       // HTTP clients) -- never sent by a browser or WebView making a real
       // cross-origin request, so allowing it here isn't a same-origin-policy
       // bypass, just a no-op for non-browser callers.
-      if (!origin || allowedWebOrigins.has(origin) || CAPACITOR_ORIGINS.has(origin)) {
+      if (
+        !origin ||
+        allowedWebOrigins.has(origin) ||
+        CAPACITOR_ORIGINS.has(origin) ||
+        /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+      ) {
         return callback(null, true);
       }
       callback(new Error("Not allowed by CORS"));
@@ -95,7 +100,8 @@ app.use(
 // limit just needs enough headroom above that cap to not clip a legitimate
 // upload before validation even gets a chance to reject an oversized one
 // with a clear error.
-app.use(express.json({ limit: "9mb" }));
+app.use(express.json({ limit: "50mb" }));
+app.use(express.urlencoded({ limit: "50mb", extended: true }));
 app.use(requestIdMiddleware);
 
 app.get("/api/health", (_req, res) => res.json({ ok: true }));

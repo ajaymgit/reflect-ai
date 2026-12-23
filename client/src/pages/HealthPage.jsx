@@ -17,6 +17,7 @@ import { apiFetch, describeError } from "../api";
 import { isoDay } from "../utils/date";
 import DayEntryPreview from "../components/DayEntryPreview";
 import HabitTracker from "../components/HabitTracker";
+import { IOS27CareHubTab, IOS27InsightsHero, IOS27LongevityTab } from "../components/HealthIOS27Modules";
 import usePrefersReducedMotion from "../hooks/usePrefersReducedMotion";
 import { MOOD_HEX } from "../utils/moodColors";
 
@@ -125,10 +126,19 @@ function strongestPerMetric(correlations) {
 // this exact kind of data, since the previous version (three small line
 // charts + a bar list) was flat and visually thin for how much real,
 // server-computed statistics this page actually has behind it.
+const HEALTH_TABS = [
+  { id: "insights", label: "Overview" },
+  { id: "trends", label: "Trends & Links" },
+  { id: "longevity", label: "Longevity" },
+  { id: "care", label: "Care & Check-Ins" },
+];
+
 export default function HealthPage() {
   const [data, setData] = useState(null);
   const [loadError, setLoadError] = useState(false);
   const [selectedDate, setSelectedDate] = useState(null);
+  const [activeTab, setActiveTab] = useState("insights");
+  const [logOpen, setLogOpen] = useState(false);
   const reducedMotion = usePrefersReducedMotion();
   const cVariants = reducedMotion ? staticContainerVariants : containerVariants;
   const iVariants = reducedMotion ? staticItemVariants : itemVariants;
@@ -244,20 +254,60 @@ export default function HealthPage() {
           </motion.div>
         )}
         <motion.div variants={iVariants} className="ui-card rounded-2xl p-5">
-          <p className="ui-kicker">Health dashboard</p>
-          <h2 className="ui-title mt-1">Mind-body metrics</h2>
-          <p className="text-sm text-ink/70 mt-2">
-            Current status: <span className="font-medium text-ink">{data?.status || "Loading..."}</span>
-          </p>
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <p className="ui-kicker">Health dashboard</p>
+              <h2 className="ui-title mt-1">Mind-body metrics</h2>
+              <p className="text-sm text-ink/70 mt-2">
+                Current status: <span className="font-medium text-ink">{data?.status || "Loading..."}</span>
+              </p>
+            </div>
+            <div className="inline-flex items-center gap-1 rounded-2xl bg-ink/5 p-1" role="tablist" aria-label="Health views">
+              {HEALTH_TABS.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm transition ${
+                    activeTab === tab.id
+                      ? "bg-paper-raised text-ink font-medium shadow-sm"
+                      : "text-ink/65 hover:text-ink"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </motion.div>
 
-        {/* Headline finding -- the same real Pearson-correlation sentence
-            that used to sit at the very bottom of the page, buried under
-            four other cards, now leads the whole page instead. Pull-quote
-            treatment (left rule + serif) rather than another boxed card, so
-            the one generated sentence worth reading first actually looks
-            different from the stat tiles around it instead of blending in. */}
-        <motion.div variants={iVariants} className="ui-quote py-1">
+        {activeTab === "longevity" && (
+          <motion.div variants={iVariants}>
+            <IOS27LongevityTab data={data} />
+          </motion.div>
+        )}
+
+        {activeTab === "care" && (
+          <motion.div variants={iVariants}>
+            <IOS27CareHubTab />
+          </motion.div>
+        )}
+
+        {activeTab === "insights" && (
+          <>
+            <motion.div variants={iVariants}>
+              <IOS27InsightsHero data={data} topCorrelations={topCorrelations} />
+            </motion.div>
+
+            {/* Headline finding -- the same real Pearson-correlation sentence
+                that used to sit at the very bottom of the page, buried under
+                four other cards, now leads the whole page instead. Pull-quote
+                treatment (left rule + serif) rather than another boxed card, so
+                the one generated sentence worth reading first actually looks
+                different from the stat tiles around it instead of blending in. */}
+            <motion.div variants={iVariants} className="ui-quote py-1">
           <p className="ui-kicker">This month's finding</p>
           <p className="ui-quote-text text-lg md:text-xl mt-2 leading-snug text-ink/95">
             {data?.insight || "Keep logging health data and journal entries to unlock a real finding here."}
@@ -340,13 +390,28 @@ export default function HealthPage() {
                 put a number in at all, which is why the wellness score and
                 every chart on this page could stay permanently empty. */}
             <div className="pt-5 mt-5 border-t border-ink/10">
-              <p className="ui-kicker mb-2">Log today's data</p>
-              <p className="text-xs text-ink/50 mb-3">
-                {hasAnyHealthData
-                  ? "No Apple Health sync? Enter today's numbers by hand -- this is what your wellness score and every chart here is built from."
-                  : "Nothing here yet -- Dashboard's wellness score and this whole page need at least one entry to show anything. Add today's numbers to get started."}
-              </p>
-              <LogHealthDataForm onSaved={loadOverview} />
+              <div className="flex items-center justify-between gap-2">
+                <p className="ui-kicker">Log today's data</p>
+                {hasAnyHealthData && (
+                  <button
+                    type="button"
+                    onClick={() => setLogOpen((v) => !v)}
+                    className="text-xs text-signal hover:text-signal-soft font-medium"
+                  >
+                    {logOpen ? "Hide form" : "Enter manually"}
+                  </button>
+                )}
+              </div>
+              {(!hasAnyHealthData || logOpen) && (
+                <div className="mt-3">
+                  <p className="text-xs text-ink/50 mb-3">
+                    {hasAnyHealthData
+                      ? "No Apple Health sync? Enter today's numbers by hand -- this is what your wellness score and every chart here is built from."
+                      : "Nothing here yet -- Dashboard's wellness score and this whole page need at least one entry to show anything. Add today's numbers to get started."}
+                  </p>
+                  <LogHealthDataForm onSaved={loadOverview} />
+                </div>
+              )}
             </div>
           </div>
         </motion.div>
@@ -361,7 +426,11 @@ export default function HealthPage() {
             <HabitTracker />
           </div>
         </motion.div>
+          </>
+        )}
 
+        {activeTab === "trends" && (
+          <>
         <motion.div variants={iVariants}>
           <p className="ui-kicker mb-2">Trends</p>
           <div className="ui-card rounded-2xl p-4 space-y-4">
@@ -452,7 +521,9 @@ export default function HealthPage() {
                 </div>
               </div>
             )}
-        </motion.div>
+            </motion.div>
+          </>
+        )}
       </motion.div>
     </main>
   );

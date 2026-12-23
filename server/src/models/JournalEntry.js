@@ -63,6 +63,15 @@ const journalEntrySchema = new mongoose.Schema(
       set: encryptArrayField,
       get: decryptArrayField,
     },
+    // Photos and videos attached to this journal entry -- stored as an
+    // encrypted JSON blob of [{ type: 'image'|'video', url, name, mimeType }]
+    // using the same field-level AES-256-GCM encryption as tags and themes.
+    media: {
+      type: String,
+      default: null,
+      set: encryptArrayField,
+      get: decryptArrayField,
+    },
     // A local-model embedding vector of `content`, used for semantic
     // (meaning-based) recall in Chat/Retrospect instead of only keyword
     // overlap -- see shared/services/embeddings.js. Deliberately left

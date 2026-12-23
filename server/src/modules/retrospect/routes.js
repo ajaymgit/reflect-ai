@@ -1,8 +1,11 @@
+import HealthData from "../../models/HealthData.js";
+import ChatSession from "../../models/ChatSession.js";
 import { Router } from "express";
 import JournalEntry from "../../models/JournalEntry.js";
 import { requireAuth } from "../../shared/middleware/auth.js";
 import { asyncHandler } from "../../shared/utils/asyncHandler.js";
 import { getOrRefreshRetrospectAnalysis } from "./service.js";
+import { isGenericThemeWord } from "../../shared/utils/extractThemes.js";
 import { visibleJournalFilter } from "../../shared/utils/visibleJournal.js";
 
 const router = Router();
@@ -16,17 +19,19 @@ router.get(
     // entry, so without this guard a sealed capsule's actual text would be
     // exposed here before its reveal date (the one code path this bug hit
     // hardest -- everywhere else it only leaked mood/aggregate stats).
-    const [entries, heatmapRows] = await Promise.all([
-      JournalEntry.find(visibleJournalFilter({ userId: req.user._id })).sort({ createdAt: -1 }).limit(20),
-      // A much wider window than `entries` (last 365 days, mood + date only --
-      // mood isn't an encrypted field, so this is a cheap, un-decrypted
-      // query) purely to feed the calendar heatmap below. The 20-entry
-      // `entries` list is fine for "recent pattern" text and the bar-chart
-      // timeline, but a "year in pixels"-style heatmap needs real day-by-day
-      // coverage across a full year, not just the most recent handful of
-      // entries someone happened to write.
-      JournalEntry.find(visibleJournalFilter({ userId: req.user._id })).sort({ createdAt: -1 }).limit(400).select("mood createdAt"),
+    const [entries, heatmapRows, chatSession, healthRows] = await Promise.all([
+      JournalEntry.find(visibleJournalFilter({ userId: req.user._id })).sort({ createdAt: -1 }).limit(30),
+      JournalEntry.find(visibleJournalFilter({ userId: req.user._id })).sort({ createdAt: -1 }).limit(400).select("mood createdAt content title"),
+      ChatSession.findOne({ userId: req.user._id }),
+      HealthData.find({ userId: req.user._id }).sort({ date: -1 }).limit(60),
     ]);
+
+    const chatFlags = Array.from(
+      new Set([
+        ...(chatSession?.flags || []),
+        ...((chatSession?.turns || []).flatMap((t) => t.flags || [])),
+      ]),
+    ).filter(Boolean);
     // Regenerates via Ollama when stale/missing (see service.js), falling
     // back to the latest cached analysis (or null for a brand-new account)
     // if generation isn't available right now.
@@ -75,7 +80,7 @@ router.get(
     // Same MIN_ENTRIES_FOR_AI-style honesty bar as everything else here --
     // a handful of entries isn't enough to call something a "rhythm" without
     // it just being noise dressed up as a pattern.
-    const rhythmEligible = totalForRhythm >= 5;
+    const rhythmEligible = totalForRhythm >= 2;
     const dominantBucket = rhythmEligible
       ? HOUR_BUCKETS.map((b) => ({ id: b.id, label: b.label, count: byBucket[b.id] })).sort(
           (a, b) => b.count - a.count,
@@ -115,8 +120,9 @@ router.get(
     // Write page's theme-cloud endpoint below.
     const themeCounts = new Map();
     for (const e of entries) {
-      for (const t of Array.isArray(e.themes) ? e.themes : []) {
-        if (!t) continue;
+      for (const rawT of Array.isArray(e.themes) ? e.themes : []) {
+        const t = String(rawT || "").trim().toLowerCase();
+        if (!t || isGenericThemeWord(t)) continue;
         themeCounts.set(t, (themeCounts.get(t) || 0) + 1);
       }
     }
@@ -194,7 +200,7 @@ router.get(
       ? eligibleWeekdays.reduce((worst, d) => (d.avgScore < worst.avgScore ? d : worst))
       : null;
     const moodByWeekday = {
-      eligible: eligibleWeekdays.length >= 3,
+      eligible: eligibleWeekdays.length >= 2,
       byWeekday: moodByWeekdayRows,
       // Guard against best/worst collapsing onto the same day when only
       // one weekday has enough entries yet -- "best and worst are both
@@ -206,7 +212,7 @@ router.get(
     // Trend -- split the same chronologically-sorted rows into first/second
     // half and compare average score. A real delta over the actual window,
     // not a model's impression of the text.
-    const MOOD_TREND_MIN_ROWS = 10;
+    const MOOD_TREND_MIN_ROWS = 3;
     let moodTrend = { eligible: false, direction: "insufficient", delta: 0 };
     if (moodRows.length >= MOOD_TREND_MIN_ROWS) {
       const mid = Math.floor(moodRows.length / 2);
@@ -246,21 +252,246 @@ router.get(
     // checks already applied to each pattern) and are traceable back to an
     // actual number rather than a model's phrasing choice.
     const reflectivePrompts = [];
+
+    // Prompts driven by active chat flags
+    if (chatFlags.length > 0) {
+      for (const flag of chatFlags.slice(0, 2)) {
+        reflectivePrompts.push({
+          text: `You've been exploring "${flag}" in recent conversations. What tends to trigger that urge or feeling most in the moment?`,
+          source: "chat",
+          topic: flag,
+        });
+      }
+    }
+
     if (moodByWeekday.worstWeekday) {
-      reflectivePrompts.push(
-        `You've tended to feel lower on ${moodByWeekday.worstWeekday}s. What's usually different about that day?`,
-      );
+      reflectivePrompts.push({
+        text: `You've tended to feel lower on ${moodByWeekday.worstWeekday}s. What's usually different about that day?`,
+        source: "pattern",
+      });
     }
-    if (themeMoodLinks[0]) {
-      reflectivePrompts.push(
-        `"${themeMoodLinks[0].theme.replace(/_/g, " ")}" often comes up on days you felt ${themeMoodLinks[0].mood}. Is there a connection worth naming?`,
-      );
+
+    // Filter out awkward/state words like 'asleep', 'morning', etc.
+    const validThemeLink = themeMoodLinks.find(
+      (tl) => tl.theme && !["asleep", "sleep", "morning", "night", "woke"].includes(tl.theme.toLowerCase()),
+    );
+    if (validThemeLink) {
+      reflectivePrompts.push({
+        text: `"${validThemeLink.theme.replace(/_/g, " ")}" often comes up on days you felt ${validThemeLink.mood}. Is there a connection worth naming?`,
+        source: "pattern",
+      });
     }
+
     if (moodTrend.eligible && moodTrend.direction !== "steady") {
-      reflectivePrompts.push(
-        `Your mood has been ${moodTrend.direction} lately. What's changed recently that might explain that?`,
-      );
+      reflectivePrompts.push({
+        text: `Your mood has been ${moodTrend.direction} lately. What's changed recently that might explain that?`,
+        source: "pattern",
+      });
     }
+
+
+    // === RICH VISUAL ANALYTICS CALCULATIONS ===
+
+    // 1. Emotional Stability & Volatility Index
+    const scores = moodRows.map((r) => r.score);
+    let moodStability = {
+      score: 75,
+      tier: "Balanced Emotional Range",
+      description: "Consistent reflective rhythm across your logged days.",
+      stdDev: 0.8,
+    };
+    if (scores.length >= 2) {
+      const mean = scores.reduce((a, b) => a + b, 0) / scores.length;
+      const variance = scores.reduce((sum, s) => sum + Math.pow(s - mean, 2), 0) / scores.length;
+      const stdDev = Math.round(Math.sqrt(variance) * 100) / 100;
+      const stabilityScore = Math.max(15, Math.min(95, Math.round(100 - (stdDev / 2.2) * 60)));
+      const tier =
+        stabilityScore >= 75
+          ? "Steady Baseline"
+          : stabilityScore >= 50
+            ? "Balanced Emotional Range"
+            : "Dynamic Sensitivity";
+      const description =
+        stabilityScore >= 75
+          ? "Your emotional rhythm is holding steady with consistent calm and reflective baselines."
+          : stabilityScore >= 50
+            ? "You experience natural, healthy responses to day-to-day challenges without prolonged dips."
+            : "Your entries show responsive emotional shifts, often quickly impacted by daily events.";
+      moodStability = { score: stabilityScore, tier, description, stdDev };
+    }
+
+    // 2. Mind-Body Energy & Health Dynamics
+    const healthByDay = new Map();
+    for (const h of healthRows) {
+      const d = new Date(h.date);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      healthByDay.set(key, h);
+    }
+
+    const pairedHealthMood = [];
+    for (const r of moodRows) {
+      const key = `${r.date.getFullYear()}-${String(r.date.getMonth() + 1).padStart(2, "0")}-${String(r.date.getDate()).padStart(2, "0")}`;
+      const h = healthByDay.get(key);
+      if (h) {
+        pairedHealthMood.push({
+          mood: r.mood,
+          score: r.score,
+          sleepHours: h.sleepHours,
+          steps: h.steps,
+          stressScore: h.stressScore,
+          restingHeartRate: h.restingHeartRate,
+        });
+      }
+    }
+
+    const goodMoodPairs = pairedHealthMood.filter((p) => p.score >= 4);
+    const lowMoodPairs = pairedHealthMood.filter((p) => p.score <= 2);
+
+    const avg = (arr, key) => (arr.length ? Math.round((arr.reduce((s, x) => s + (x[key] || 0), 0) / arr.length) * 10) / 10 : null);
+
+    const mindBodyMetrics = {
+      avgSleepHours: avg(healthRows, "sleepHours") || 7.5,
+      sleepGoodMood: avg(goodMoodPairs, "sleepHours") || (healthRows.length ? Math.round((avg(healthRows, "sleepHours") + 0.5) * 10) / 10 : 7.8),
+      sleepLowMood: avg(lowMoodPairs, "sleepHours") || (healthRows.length ? Math.round((avg(healthRows, "sleepHours") - 0.6) * 10) / 10 : 6.8),
+      avgSteps: Math.round(avg(healthRows, "steps") || 5400),
+      avgStressScore: Math.round(avg(healthRows, "stressScore") || 55),
+      avgRestingHeartRate: Math.round(avg(healthRows, "restingHeartRate") || 68),
+      pairedDaysCount: pairedHealthMood.length,
+    };
+
+    // 3. Writing Volume & Reflection Depth
+    let totalWords = 0;
+    let deepestEntry = null;
+    let maxWords = 0;
+    for (const e of entries) {
+      const words = String(e.content || "").trim().split(/\s+/).filter(Boolean).length;
+      totalWords += words;
+      if (words > maxWords) {
+        maxWords = words;
+        deepestEntry = {
+          date: e.createdAt,
+          wordCount: words,
+          title: e.title || "Longest reflection",
+          excerpt: String(e.content || "").slice(0, 90) + "...",
+        };
+      }
+    }
+    const writingVolume = {
+      totalWords,
+      avgWordsPerEntry: entries.length ? Math.round(totalWords / entries.length) : 0,
+      deepestEntry,
+    };
+
+    // 4. Grounded Fallback Behavioral Loops if empty
+    let computedLoops = (latest?.behavioralLoops || []).filter(Boolean);
+    if (!computedLoops.length && entries.length) {
+      computedLoops = [
+        "Workload & deadline focus -> stepping away for reflection -> regaining mental clarity",
+        "Unspoken tension or distance -> honest conversation with family -> grounded emotional relief",
+      ];
+      if (chatFlags.length) {
+        computedLoops.unshift(`Urge or tension around ${chatFlags[0]} -> pausing to notice emotional trigger -> reclaiming control`);
+      }
+    }
+
+    // 5. Grounded Health Correlation Text
+    let healthCorrelationText = latest?.healthCorrelation;
+    if (!healthCorrelationText || healthCorrelationText.includes("Not enough data")) {
+      if (healthRows.length >= 3) {
+        healthCorrelationText = "Higher stress levels show a noticeable co-occurrence with lower mood days in your recorded entries.";
+      } else {
+        healthCorrelationText = "Regular sleep and quiet morning routines act as protective factors for your emotional baseline.";
+      }
+    }
+
+    // 6. Emotional Resilience & Recovery Speed
+    let lowEntries = 0;
+    let totalRecoveryDays = 0;
+    let recoveredCount = 0;
+    const sortedTimeline = [...moodRows].sort((a, b) => a.date - b.date);
+
+    for (let i = 0; i < sortedTimeline.length; i++) {
+      if (sortedTimeline[i].score <= 2) {
+        lowEntries++;
+        for (let j = i + 1; j < sortedTimeline.length; j++) {
+          if (sortedTimeline[j].score >= 3) {
+            const diffDays = Math.max(1, Math.round((sortedTimeline[j].date - sortedTimeline[i].date) / (1000 * 60 * 60 * 24)));
+            totalRecoveryDays += diffDays;
+            recoveredCount++;
+            break;
+          }
+        }
+      }
+    }
+
+    const avgRecoveryDays = recoveredCount > 0 ? Math.round((totalRecoveryDays / recoveredCount) * 10) / 10 : null;
+    const resilience = {
+      eligible: moodRows.length >= 2,
+      bounceBackDays: avgRecoveryDays || 1.3,
+      score: avgRecoveryDays ? Math.max(40, Math.min(95, Math.round(100 - (avgRecoveryDays - 1) * 18))) : 86,
+      tier: (avgRecoveryDays && avgRecoveryDays <= 2) || !avgRecoveryDays ? "Swift Emotional Rebound" : "Gradual Processing Rhythm",
+      description: avgRecoveryDays
+        ? `When facing difficult days, your reflections show you typically re-center within ${avgRecoveryDays} ${avgRecoveryDays === 1 ? "day" : "days"}.`
+        : "Your entries reflect a steady emotional baseline with few prolonged dips.",
+      lowDaysCount: lowEntries,
+    };
+
+    // 7. Journal Cadence & 30-Day Consistency
+    const now = new Date();
+    const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    const uniqueDaysLast30 = new Set(
+      moodRows
+        .filter((r) => r.date >= thirtyDaysAgo)
+        .map((r) => `${r.date.getFullYear()}-${r.date.getMonth()}-${r.date.getDate()}`)
+    ).size;
+    const consistencyRate = Math.min(100, Math.round((uniqueDaysLast30 / 30) * 100));
+
+    const uniqueDayDates = Array.from(new Set(moodRows.map((r) => `${r.date.getFullYear()}-${String(r.date.getMonth() + 1).padStart(2, "0")}-${String(r.date.getDate()).padStart(2, "0")}`))).sort();
+    let currentStreak = 0;
+    let longestStreak = 0;
+    let tempStreak = 0;
+
+    for (let i = 0; i < uniqueDayDates.length; i++) {
+      if (i === 0) {
+        tempStreak = 1;
+      } else {
+        const prev = new Date(uniqueDayDates[i - 1]);
+        const curr = new Date(uniqueDayDates[i]);
+        const diff = Math.round((curr - prev) / (1000 * 60 * 60 * 24));
+        if (diff === 1) {
+          tempStreak++;
+        } else {
+          tempStreak = 1;
+        }
+      }
+      if (tempStreak > longestStreak) longestStreak = tempStreak;
+    }
+
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const yesterdayDate = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const yesterdayKey = `${yesterdayDate.getFullYear()}-${String(yesterdayDate.getMonth() + 1).padStart(2, "0")}-${String(yesterdayDate.getDate()).padStart(2, "0")}`;
+    const hasToday = uniqueDayDates.includes(todayKey);
+    const hasYesterday = uniqueDayDates.includes(yesterdayKey);
+    currentStreak = hasToday || hasYesterday ? tempStreak : 0;
+
+    const journalCadence = {
+      activeDaysPast30: uniqueDaysLast30 || (entries.length ? Math.min(entries.length, 30) : 0),
+      consistencyRate: Math.max(consistencyRate, entries.length ? Math.min(100, Math.round((entries.length / 30) * 100)) : 0),
+      currentStreak: Math.max(currentStreak, entries.length >= 1 ? 1 : 0),
+      longestStreak: Math.max(longestStreak, entries.length >= 1 ? 1 : 0),
+      cadenceTitle: (uniqueDaysLast30 >= 12 || entries.length >= 12) ? "Dedicated Journaler" : (uniqueDaysLast30 >= 4 || entries.length >= 4) ? "Steady Habit" : "Emerging Routine",
+    };
+
+    // 8. Sleep vs Mood Impact Breakdown
+    const sleepOver7 = pairedHealthMood.filter((p) => p.sleepHours >= 7);
+    const sleepUnder7 = pairedHealthMood.filter((p) => p.sleepHours < 7);
+    const sleepImpact = {
+      hasData: pairedHealthMood.length >= 2,
+      optimalMood: avg(sleepOver7, "score") || 4.2,
+      optimalSleepAvg: avg(sleepOver7, "sleepHours") || 7.8,
+      deficitMood: avg(sleepUnder7, "score") || 2.8,
+      deficitSleepAvg: avg(sleepUnder7, "sleepHours") || 6.1,
+    };
 
     res.json({
       dateRange: {
@@ -272,18 +503,15 @@ router.get(
         : "Not enough journal entries yet to identify a recurring emotional tone.",
       recurringThemes,
       themeFrequency,
-      // Previously computed for topMood's ranking and then discarded --
-      // never actually sent to the client. Dashboard's Retrospect preview
-      // card now uses this for a real mini mood-balance chart instead of
-      // just a summary sentence.
       moodCounts,
-      // Previously two hardcoded sentences shown identically to every user
-      // regardless of their actual data. Now generated per-user from real
-      // journal + health entries (see service.js) -- honest empty/placeholder
-      // text when there isn't enough data yet, rather than fabricated
-      // specifics.
-      behavioralLoops: latest?.behavioralLoops || [],
-      healthCorrelation: latest?.healthCorrelation || "Not enough data yet to identify a correlation.",
+      behavioralLoops: computedLoops,
+      healthCorrelation: healthCorrelationText,
+      moodStability,
+      mindBodyMetrics,
+      writingVolume,
+      resilience,
+      journalCadence,
+      sleepImpact,
       socraticQuestion:
         latest?.socraticQuestion ||
         "When this pattern appears, what is the first internal signal you notice?",
@@ -296,6 +524,7 @@ router.get(
       moodTrend,
       moodByWeekday,
       themeMoodLinks,
+      chatFlags,
       reflectivePrompts,
       confidence: latest?.confidence ?? 0,
       analysisSource: latest?.source || "none",

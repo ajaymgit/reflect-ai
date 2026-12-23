@@ -12,6 +12,14 @@ import { suggestMoodFromText } from "../utils/moodSuggestion";
 import usePrefersReducedMotion from "../hooks/usePrefersReducedMotion";
 import useSpeechToText from "../hooks/useSpeechToText";
 import MediaAttachments from "../components/MediaAttachments";
+import {
+  ContextualPromptBar,
+  InlineSketchPad,
+  JournalInsightsStrip,
+  MomentTimestampControl,
+  MultiJournalSelector,
+  getNotebookNamesByIds,
+} from "../components/JournalIOS27Modules";
 
 // Same stagger/entrance pattern Dashboard, Retrospect, Health, and Year in
 // Review all use -- Journal (the single most-visited page in the app, and
@@ -372,6 +380,13 @@ export default function JournalPage() {
   const [saving, setSaving] = useState(false);
   const [health, setHealth] = useState(null);
   const [relatedEntry, setRelatedEntry] = useState(null);
+  const [recentEntries, setRecentEntries] = useState([]);
+  const [selectedJournals, setSelectedJournals] = useState(["personal"]);
+  const [momentTime, setMomentTime] = useState(() => {
+    const now = new Date();
+    const offset = now.getTimezoneOffset() * 60000;
+    return new Date(now.getTime() - offset).toISOString().slice(0, 16);
+  });
   const [supportTab, setSupportTab] = useState("health");
   const [draftRestoredAt, setDraftRestoredAt] = useState(null);
   const [onThisDay, setOnThisDay] = useState([]);
@@ -420,7 +435,11 @@ export default function JournalPage() {
       .then((data) => setHealth(data?.latest || null))
       .catch(() => {});
     apiFetch("/api/journal/recent")
-      .then((data) => setRelatedEntry((data?.entries || [])[0] || null))
+      .then((data) => {
+        const list = data?.entries || [];
+        setRecentEntries(list);
+        setRelatedEntry(list[0] || null);
+      })
       .catch(() => {});
     // "On This Day" -- entries from the same calendar date in past years
     // (see GET /api/journal/on-this-day). Only rendered below if there's an
@@ -586,10 +605,12 @@ export default function JournalPage() {
       // mashed into the content string itself, so there was no way to
       // search/filter by tag and no actual title stored anywhere. Both are
       // now real fields on the entry.
-      const parsedTags = tags
+      const manualTags = tags
         .split(",")
         .map((t) => t.trim())
         .filter(Boolean);
+      const notebookTags = getNotebookNamesByIds(selectedJournals).map((n) => n.toLowerCase());
+      const parsedTags = Array.from(new Set([...notebookTags, ...manualTags]));
       const revealAt = isCapsule && capsuleDate ? new Date(`${capsuleDate}T09:00:00`).toISOString() : undefined;
       await apiFetch("/api/journal/quick-entry", {
         method: "POST",
@@ -640,7 +661,7 @@ export default function JournalPage() {
       {/* Write/History -- previously two separate pages with their own nav
           entries; now one Journal section, so there's exactly one place in
           the nav for "journaling" instead of two. See AppShell.jsx. */}
-      <div className="max-w-6xl mx-auto mb-4">
+      <div className="max-w-6xl mx-auto mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex gap-1 rounded-xl bg-paper-sunken p-1">
           {[
             { id: "write", label: "Write" },
@@ -659,6 +680,9 @@ export default function JournalPage() {
             </button>
           ))}
         </div>
+        <div className="flex-1 min-w-[280px]">
+          <JournalInsightsStrip entries={recentEntries} />
+        </div>
       </div>
 
       {view === "history" && <JournalHistoryView />}
@@ -672,8 +696,15 @@ export default function JournalPage() {
         className="max-w-6xl mx-auto grid xl:grid-cols-[1fr_320px] gap-4"
       >
         <motion.section variants={iVariants} className="ui-card rounded-2xl p-4 md:p-5 space-y-3">
-          <div className="flex items-center justify-between gap-3">
-            <p className="ui-kicker">New journal entry</p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="ui-kicker mr-1">New journal entry</p>
+              <MomentTimestampControl value={momentTime} onChange={setMomentTime} />
+              <MultiJournalSelector
+                selectedIds={selectedJournals}
+                onChange={(ids) => setSelectedJournals(ids)}
+              />
+            </div>
             {/* Real autosave, not decoration -- see the DRAFT_KEY comment
                 and the debounced-save effect above. Only shown once there's
                 actually something saved to point to. */}
@@ -769,6 +800,23 @@ export default function JournalPage() {
             )}
           </div>
           {speech.error && <p className="text-xs text-ember">{speech.error}</p>}
+          <div className="flex flex-wrap items-start gap-2">
+            <ContextualPromptBar
+              content={content}
+              mood={mood}
+              onInsertPrompt={(prompt) =>
+                setContent((c) => (c.trim() ? `${c.trim()}
+
+${prompt}
+` : `${prompt}
+
+`))
+              }
+            />
+            <InlineSketchPad
+              onAttachSketch={(sketch) => setMedia((prev) => [...prev, sketch])}
+            />
+          </div>
           <MediaAttachments media={media} onChange={setMedia} isEditable={true} />
           <FirstTimeTip id="composer-keepsake-capsule">
             Turn on <strong>Keepsake</strong> to flag an entry as one worth revisiting later, or seal it as a{" "}
